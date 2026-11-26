@@ -2,7 +2,7 @@
 
 Ask questions in natural language about Spanish technical installation regulations and get answers that **cite the exact article** they rely on, so every answer can be verified. Everything runs locally: documents never leave the machine.
 
-> Status: Phase 1 — minimal RAG in plain Python works end to end. See [`docs/plan.md`](docs/plan.md) for the roadmap.
+> Status: Phase 2 closed — the minimal RAG in plain Python works end to end and has a measured baseline (v0, below). Next: LangChain port (Phase 2B). See [`docs/plan.md`](docs/plan.md) for the roadmap.
 
 ## Why this domain
 
@@ -10,7 +10,16 @@ Regulations have explicit structure: articles reference other articles, document
 
 ## Architecture
 
-_Diagram to be added in Phase 1._
+```mermaid
+flowchart LR
+    subgraph Ingestion
+        A[PDF · BOE text] --> B[Text extraction] --> C[Article-level chunking] --> D[Embeddings] --> E[(Vector store)]
+    end
+    subgraph Query
+        Q[Question] --> QE[Query embedding] --> K[Top-k search] --> P[Prompt assembly] --> L[Local LLM · Ollama] --> R[Answer with article citations]
+    end
+    E --> K
+```
 
 Ingestion: PDF (public BOE text) → text extraction → article-level chunking → embeddings → vector store.
 Query: question → query embedding → top-k similarity search → prompt assembly → local LLM (Ollama) → answer with article citations.
