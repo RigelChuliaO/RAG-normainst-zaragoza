@@ -2,6 +2,10 @@
 
 Ask questions in natural language about Spanish technical installation regulations and get answers that **cite the exact article** they rely on, so every answer can be verified. Everything runs locally: documents never leave the machine.
 
+**A learning project.** I am building this RAG to learn its concepts end to end — chunking, embeddings, vector search, generation with citations and evaluation — first in plain Python, to see what each piece does, and then with LangChain, compared on the same metrics.
+
+🎬 **Video walkthrough** (in Spanish; summary generated with NotebookLM from the project documentation): [1 · Anatomía de un RAG](https://youtu.be/34I0Dvcxy8s)
+
 > Status: Phase 2 closed — the minimal RAG in plain Python works end to end and has a measured baseline (v0, below). Next: LangChain port (Phase 2B). See [`docs/plan.md`](docs/plan.md) for the roadmap.
 
 ## Why this domain
