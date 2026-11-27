@@ -2,9 +2,7 @@
 
 11 de noviembre de 2026 · Versión interactiva: [`docs/dashboard/index.html`](dashboard/index.html) (ábrelo en el navegador)
 
-## Estado actual (actualizado el 13 de noviembre de 2026)
-
-> Si retomas el proyecto en una conversación nueva, empieza por aquí.
+## Estado actual (noviembre de 2026)
 
 **Fase actual:** **Fase 2B (port a LangChain)**. La **Fase 2 está cerrada**: golden set de 42 preguntas, evaluación de recuperación y generación, juez LLM calibrado (ADR-008) y baseline v0 en el README. La Fase 1: 1 extracción (`c30e6b6`, ADR-004), 2 chunking (`d07eb06`, ADR-005), 3 embeddings e índice (`af06419`, ADR-006), 4 recuperación (`ae8cb8e`) y 5 generación (`50f8941`, ADR-007).
 
@@ -30,8 +28,7 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 
 **Cómo se trabaja en local (para no repetir errores ya cometidos):**
 
-- Editor: **VS Code**, con terminal **cmd** por defecto (`.vscode/settings.json`, fuera de git). El 13/11 se ejecutó `conda init cmd.exe powershell`: `conda activate rag_nomainst-zara` ya funciona en las terminales de VS Code.
-- El prompt tiene que verse así: `(rag_nomainst-zara) F:\MI IA\RAG>`. Comprobar con `python -c "import sys; print(sys.executable)"`: si sale `Python313`, el entorno no está activo.
+- Editor: **VS Code**, con un entorno de conda propio del proyecto. Comprobar que está activo con `python -c "import sys; print(sys.executable)"` antes de instalar o ejecutar nada.
 - Instalar siempre con `python -m pip ...`. Tras cambiar dependencias en `pyproject.toml`: `python -m pip install -e ".[dev]"`. Los cambios en el código no lo necesitan.
 - Los scripts con argumentos se ejecutan desde la terminal con `python -m ...` o con **F5** (configuraciones de `.vscode/launch.json`). **El botón ▶ de arriba a la derecha los ejecuta sin argumentos y fallan.**
 - Pruebas: `python -m pytest -v`.
@@ -43,7 +40,7 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 - [x] **Modelo exacto de la GPU:** NVIDIA GeForce GTX 1650, 4096 MiB, driver 610.91, CUDA 13.3. Sin modelos cargados ya hay unos 2 GB ocupados (escritorio de Windows, navegador): libres, unos 2 GB. Embeddings en CPU.
 - [x] **Modelo de embeddings:** empezar con `multilingual-e5-base` en CPU; comparar con e5-small y bge-m3 en la Fase 2 (ADR-006).
 - [x] **Tablas en los chunks:** en la Fase 1, texto tal cual + título de la tabla; mejora medible después.
-- [ ] **VRAM (opcional):** el 4b-instruct funciona repartido CPU/GPU en 12-21 s; liberar VRAM lo aceleraría. Antes: con el escritorio abierto hay ~2 GB ocupados (30 procesos: Oculus, Steam, Unity Hub, ChatGPT, Copilot, Autodesk, navegadores…). Liberarla cerrando programas y asignando las apps de escritorio a la gráfica Intel (Configuración → Pantalla → Gráficos), y medir si Qwen 3-4B en Q4 cabe entero; si no, probar Qwen3 1,7B.
+- [ ] **VRAM (opcional):** el 4b-instruct funciona repartido CPU/GPU en 12-21 s; liberar VRAM lo aceleraría. Con el escritorio abierto hay ~2 GB ocupados; liberarla asignando las aplicaciones de escritorio a la gráfica integrada y medir si Qwen 3-4B en Q4 cabe entero; si no, probar Qwen3 1,7B.
 - [ ] **Completitud y «no consta» (medido en la Fase 2):** completas 0,74; q06 sigue sin la IT 3.8; 5 respuestas mixtas (responden y añaden «No consta»); y cuando la recuperación falla inventa «Sí, puede» (q28-q30). Probar en la Fase 5: reescribir la pregunta al vocabulario del RITE, re-ranking y ajustar la regla 3 del prompt; medir siempre contra la baseline.
 - [ ] **Relaciones "modifica" (Fase 6):** no están en el PDF consolidado; hay que sacarlas del HTML o del análisis del BOE.
 - [ ] **Pendiente técnico de la Fase 3:** lockfile con versiones exactas (ver ADR-003).
