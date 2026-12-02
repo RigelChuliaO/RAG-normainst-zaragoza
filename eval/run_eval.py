@@ -15,6 +15,9 @@ Uso (desde la raíz del repo, con el entorno activado):
   python eval/run_eval.py --pipeline pure
   python eval/run_eval.py --pipeline pure --no-lookup        # sin la búsqueda por id
   python eval/run_eval.py --pipeline pure --model e5-small   # otro índice de embeddings
+  python eval/run_eval.py --pipeline langchain               # el port de la Fase 2B
+  python eval/run_eval.py --pipeline langchain-noprefix      # el port sin prefijos e5 (trampa)
+  python eval/run_eval.py --pipeline langchain --stage generation   # cadena LCEL completa
   python eval/run_eval.py --pipeline pure --stage generation  # RAG completo (Ollama en marcha)
   python eval/run_eval.py --pipeline pure --stage generation --ids q06,q37   # solo algunas
   python eval/run_eval.py --rescore eval/results/<fichero>_generation_<modelo>.json
@@ -228,9 +231,13 @@ def run_generation_stage(args, questions: list[dict], retriever) -> None:
     from rag_normainst.pipeline import RAG
 
     llm = args.llm or DEFAULT_LLM
-    if args.no_lookup:
+    if args.no_lookup and args.pipeline == "pure":
         retriever.search_with_lookup = retriever.search   # el RAG usará solo la búsqueda semántica
-    rag = RAG(llm=llm, k=MAIN_K, retriever=retriever)
+    if args.pipeline == "pure":
+        rag = RAG(llm=llm, k=MAIN_K, retriever=retriever)
+    else:
+        from rag_normainst.langchain_port.pipeline import LCRAG
+        rag = LCRAG(llm=llm, k=MAIN_K, retrieval=retriever)
     print(f"generación: {len(questions)} preguntas · LLM {llm} · k={MAIN_K} · embeddings {args.model}")
     t0 = time.perf_counter()
     rows = run_generation(questions, rag)
@@ -243,8 +250,9 @@ def run_generation_stage(args, questions: list[dict], retriever) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evalúa la recuperación del RAG con el golden set.")
-    parser.add_argument("--pipeline", choices=["pure"], default="pure",
-                        help="qué implementación evaluar (langchain llegará en la Fase 2B)")
+    parser.add_argument("--pipeline", choices=["pure", "langchain", "langchain-noprefix"], default="pure",
+                        help="pure: Fase 1 · langchain: port de la Fase 2B · langchain-noprefix: el port SIN "
+                             "los prefijos de e5, para medir esa trampa")
     parser.add_argument("--golden", type=Path, default=DEFAULT_GOLDEN)
     parser.add_argument("--model", choices=sorted(MODELS), default=DEFAULT_MODEL)
     parser.add_argument("--no-lookup", action="store_true",
@@ -267,7 +275,11 @@ def main() -> None:
         wanted = set(args.ids.split(","))
         questions = [q for q in questions if q["id"] in wanted]
     t0 = time.perf_counter()
-    retriever = Retriever(args.model)
+    if args.pipeline == "pure":
+        retriever = Retriever(args.model)
+    else:
+        from rag_normainst.langchain_port.retrieval import LCRetrieval
+        retriever = LCRetrieval(args.model, use_prefixes=(args.pipeline == "langchain"))
     t_load = time.perf_counter() - t0
     if args.stage == "generation":
         run_generation_stage(args, questions, retriever)
@@ -285,6 +297,7 @@ def main() -> None:
     }
 
     lookup_txt = "sin búsqueda por id" if args.no_lookup else "con búsqueda por id"
+    print(f"pipeline: {args.pipeline}")
     print(f"golden set: {len(questions)} preguntas ({len(answerable)} con respuesta, "
           f"{len(unanswerable)} sin respuesta) · modelo {args.model} · {lookup_txt}")
     print(f"tiempos: carga {t_load:.1f} s · {len(questions)} búsquedas {t_run:.1f} s")

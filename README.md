@@ -1,46 +1,230 @@
 # Technical Regulations Assistant (RAG)
 
+**English** · [Español](README.es.md)
+
 Ask questions in natural language about Spanish technical installation regulations and get answers that **cite the exact article** they rely on, so every answer can be verified. Everything runs locally: documents never leave the machine.
 
-> Status: Phase 1 — minimal RAG in plain Python works end to end. See [`docs/plan.md`](docs/plan.md) for the roadmap.
+The current corpus is the **RITE** (Regulation on Thermal Installations in Buildings, Royal Decree 1027/2007, `BOE-A-2007-15820`, consolidated text of 2 August 2022).
 
-## Why this domain
+> **Status (December 2026):** Phases 0, 1 and 2 are finished: a minimal RAG in plain Python works end to end and has a measured baseline. Phase 2B (porting it to LangChain) is finished: same answers within noise, no gain in code size, 15 more packages. Detailed task list: [`docs/plan.md`](docs/plan.md) · Decision log: [`docs/decisions.md`](docs/decisions.md).
 
-Regulations have explicit structure: articles reference other articles, documents amend earlier ones, requirements apply to specific building or installation types. That makes them a textbook case for structure-aware chunking, hybrid search and, later, a knowledge graph. The author is a telecommunications engineer with on-site experience, so answers can be judged by someone who knows the domain.
+```
+> python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"
+
+21...23 ºC [1]
+
+fuentes:
+  [1] RITE, IT 1.1.4.1.2. Temperatura operativa y humedad relativa (pág. 29)
+```
+
+---
+
+## Contents
+
+1. [The story in 90 seconds](#the-story-in-90-seconds)
+2. [Video overviews](#video-overviews)
+3. [Architecture](#architecture)
+4. [How the project was planned](#how-the-project-was-planned)
+5. [How it was built, phase by phase](#how-it-was-built-phase-by-phase)
+6. [Evaluation results](#evaluation-results)
+7. [Key design decisions](#key-design-decisions)
+8. [How to run](#how-to-run)
+9. [Repository layout](#repository-layout)
+10. [Data and copyright](#data-and-copyright)
+
+---
+
+## The story in 90 seconds
+
+I built a local assistant that answers questions about the RITE and cites the article behind every answer. It is written in plain Python first (no framework) so that every step can be explained: structure-aware chunking of the BOE PDF, multilingual embeddings, a vector store, and a prompt in which the model can only cite numbered labels, which code then turns into real article references. It cannot invent an article number.
+
+Before improving anything, I built the evaluation: a 42-question golden set graded by code, with retrieval and generation measured separately. The baseline answers 76 % of the questions correctly and never invents an answer when the regulation does not contain one.
+
+The evaluation found the real weakness: **prohibitions**. Users say «coal boiler» or «storage room»; the regulation says «fossil solid fuels» and «non-habitable rooms». Semantic search misses the right article, and then the model answers «Yes, you can» from unrelated fragments. Retrieving more fragments does not help (hit@10 = hit@5). That failure is what the next phases (query rewriting, hybrid search, re-ranking) have to fix, and they will be measured against this baseline.
+
+---
+
+## Video overviews
+
+Short video explanations of each phase, generated with **NotebookLM** from the project documents (briefing, plan, decision log and results).
+
+| Phase | Video | What it covers |
+| --- | --- | --- |
+| Overview | _link pending_ | The problem, the plan and why the phases are in this order |
+| Phase 1 · Minimal RAG | _link pending_ | Extraction, chunking, embeddings, vector store, prompt with citations |
+| Phase 2 · Evaluation | _link pending_ | Golden set, hit@k / recall@k / MRR, grading by code, LLM as a judge |
+
+<!--
+How to add a video:
+- YouTube (recommended): upload it (it can be "unlisted") and use a clickable thumbnail:
+  [![Phase 1 video](https://img.youtube.com/vi/VIDEO_ID/hqdefault.jpg)](https://www.youtube.com/watch?v=VIDEO_ID)
+- MP4 on GitHub: edit README.md on github.com and drag the .mp4 file (max. 10 MB on the free plan)
+  into the editor; GitHub inserts a user-attachments link that plays inline.
+-->
+
+Further watching: [HNSW: the index behind semantic search](https://www.youtube.com/watch?v=1nXHi0dIvUU) (in Spanish), the approximate nearest-neighbour index that Chroma uses.
+
+---
 
 ## Architecture
 
-_Diagram to be added in Phase 1._
+```mermaid
+flowchart LR
+    subgraph Ingestion["Ingestion (run once)"]
+        A[RITE PDF<br/>BOE, consolidated] --> B[extract.py<br/>lines + layout signals]
+        B --> C[chunk.py<br/>one chunk per article / IT / definition]
+        C --> D[embeddings.py<br/>multilingual-e5-base, CPU]
+        D --> E[(Chroma<br/>417 chunks)]
+    end
+    subgraph Query["Query"]
+        Q[Question] --> R[retrieve.py<br/>lookup by id if an article is named,<br/>else top-5 by cosine similarity]
+        E --> R
+        R --> G[generate.py<br/>numbered fragments 1..k<br/>qwen3:4b-instruct via Ollama]
+        G --> S[Answer + citations<br/>labels translated by code]
+    end
+    subgraph Eval["Evaluation"]
+        GS[golden_set.jsonl<br/>42 questions] --> RE[run_eval.py]
+        S --> RE
+        RE --> M[metrics.py: retrieval + correctness<br/>judge.py: faithfulness alarm]
+    end
+```
 
-Ingestion: PDF (public BOE text) → text extraction → article-level chunking → embeddings → vector store.
-Query: question → query embedding → top-k similarity search → prompt assembly → local LLM (Ollama) → answer with article citations.
+Every pipeline sits behind the same interface, `answer(question) -> Answer` (text, citations, retrieved ids), so the evaluation script can compare the plain-Python and LangChain versions without knowing what is behind them.
+
+---
+
+## How the project was planned
+
+The project started from a written briefing with one goal: **understand every piece well enough to defend it in a technical interview**. A finished project that cannot be explained is worth nothing here. That goal shaped the plan:
+
+- **Concept before code.** Before each piece: what problem it solves, which options exist and their trade-offs, and when *not* to use it.
+- **Every phase ends in something that works,** with a commit, an updated README and an entry in the decision log.
+- **Evaluation comes second, not last.** Without a baseline, every later "improvement" is a matter of faith.
+- **Plain Python before frameworks.** LangChain enters only after the mechanism is understood and measured.
+
+| Phase | Content | Estimate | Status |
+| --- | --- | --- | --- |
+| 0 | Repository, package skeleton, decision log | 2 h | ✅ |
+| 1 | Minimal RAG in plain Python | 14 h | ✅ |
+| 2 | **Evaluation** and baseline v0 | 8 h | ✅ |
+| 2B | Port to LangChain, same interface and evaluation | 6 h | ✅ |
+| 3 | Docker: app container + Postgres/pgvector | 12 h | ⬜ |
+| 4 | FastAPI + Pydantic + Streamlit | 8 h | ⬜ |
+| 5 | Hybrid search and re-ranking | 10 h | ⬜ |
+| 6 | Knowledge graph and Graph-RAG (Neo4j) | 20 h | ⬜ |
+| 7 | Function calling by hand, then agents (LangGraph) | 12 h | ⬜ |
+| 8 | Ingestion orchestration with Airflow (optional) | 20 h | ⬜ |
+
+Phases 0-4 are the core project; 5 onwards are extensions, each one aimed at a concrete failure or a skill gap. Phase 2B was added to the original briefing so that the framework comparison comes out as numbers, not opinions.
+
+---
+
+## How it was built, phase by phase
+
+### Phase 0 · Skeleton
+
+A public GitHub repository with `.env` in `.gitignore` from the first commit, an installable package (`src/` layout, `pip install -e .`), and the first three decisions:
+
+- **ADR-001** plain Python first, LangChain later.
+- **ADR-002** model size limited by the GPU: a GTX 1650 with 4 GB, of which the Windows desktop already uses about 2. A 7B model does not fit; a 3-4B model in Q4 does.
+- **ADR-003** conda provides only the Python 3.12 interpreter; dependencies live in `pyproject.toml` and are installed with pip, exactly as a Dockerfile will do in Phase 3.
+
+### Phase 1 · Minimal RAG without frameworks
+
+Built in five pieces, each one with its tests and, where needed, its decision record.
+
+1. **Extraction** (`ingest/extract.py`, ADR-004). The BOE PDF is read with PyMuPDF line by line, keeping layout signals (bold ratio, font size, position, printed page) instead of flattening to plain text. BOE furniture (cover, table of contents, headers, footers) is removed, and the extractor stops with an error if it cannot find the start of the body, so the table of contents never gets indexed by mistake. The PDF's SHA-256 is stored so a change in results can be traced to the code or to the corpus.
+2. **Chunking** (`ingest/chunk.py`, ADR-005). Not fixed-size: **one chunk per article, technical instruction (IT) section or definition**, which is the unit the regulation itself uses and the one we cite. Long units are split at their numbered paragraphs up to 250 words. Each chunk carries its title path ("Part > Chapter > IT…") for the embedding, and a stable, readable id (`RITE:IT-1.1.4.1.2`). Result: 417 chunks, all body text preserved, deterministic output.
+3. **Embeddings and index** (`embeddings.py`, `store.py`, ADR-006). `intfloat/multilingual-e5-base` on CPU, stored in embedded Chroma. Chunk length was **measured in tokens** with the model's own tokenizer: at 300 words, 7 chunks exceeded the 512-token window, so the limit went down to 250 and indexing now fails loudly instead of truncating silently.
+4. **Retrieval** (`retrieve.py`). Top-k by cosine similarity, plus a shortcut: if the question names an IT or an article, that chunk is fetched by id first. Semantic search is bad at codes and numbers; this fixed the first such failure.
+5. **Generation** (`generate.py`, `pipeline.py`, ADR-007). The prompt numbers the fragments `[1]…[k]` and the model may only write those labels; code translates them into article, title and page from the metadata. If the fragments do not contain the answer, the model must reply exactly «No consta en el RITE.». Temperature 0; the code stops if the prompt would overflow the 4096-token window instead of letting Ollama cut it silently. Model: `qwen3:4b-instruct` (the default `qwen3:4b` tag always reasons first; the 1.7B model was not faster overall and did not cite).
+
+### Phase 2 · Evaluation
+
+The author already did this in production (hallucination checks, error dashboards, regression tests on prompt changes); this phase gave it the standard vocabulary and took it further.
+
+- **Golden set** (`eval/golden_set.jsonl`): 42 questions of 14 types, 6 whose answer is *not* in the RITE, 8 held out. Expected sources are recorded **by regulation unit**, not by chunk id, so the set survives chunking changes.
+- **Retrieval** measured on its own: hit@k, recall@k, MRR (`metrics.py`).
+- **Answers graded by code**, not by an LLM: required facts present, forbidden facts absent, «No consta» exactly when it should, expected units cited. Every failure is diagnosed as a *retrieval failure* (the facts never reached the model) or a *generation failure*.
+- **LLM as a judge** (`judge.py`) for faithfulness, which code cannot check, **calibrated** against reference labels (`eval/calibrate.py`): 28/30 agreement, Cohen's kappa 0.71, but it let 2 of 5 unfaithful answers through. So it is an alarm, not the grade (ADR-008).
+- Reviewing every failure by hand also uncovered 3 bugs in the grader and 3 errors in the answer key. They were fixed before publishing the baseline.
+
+### Phase 2B · Port to LangChain
+
+The same pipeline rebuilt with LangChain abstractions (`src/rag_normainst/langchain_port/`) behind the same `answer()` interface, **reusing the hand-written chunker and index**, so the comparison measures the framework and not a different chunking. Installed as an optional extra: `python -m pip install -e ".[dev,langchain]"`.
+
+| | Plain Python (v0) | LangChain port |
+| --- | --- | --- |
+| Retrieval: hit@5 · MRR (same day) | 0.86 · 0.70 | 0.86 · 0.70 (41/42 identical lists) |
+| Generation: correct · complete | 0.76 · 0.74 | 0.79 · 0.76 (difference = 1 question, HNSW noise) |
+| Answers word for word identical | — | 32 of 42 (same prompt, same model, temperature 0) |
+| Own lines of code (retrieval + generation, no comments) | 238 | 138, plus ~35 reused from plain Python |
+| Packages added | — | 3 direct, 15 in total |
+
+What was learned:
+
+- **Defaults are the trap.** Without the `query:` / `passage:` prefixes that e5 needs, 40 of 42 result lists change and hit@5 drops from 0.89 to 0.83 with no error at all. The same goes for `k` (4 by default, 5 here) and the L2 distance LangChain uses for new collections (cosine here). A test checks that LangChain's prompt is identical, character by character, to the hand-written one.
+- **What the framework did not give** had to be written by hand: an `Embeddings` class with the prefixes, a retriever that looks up a cited «IT x.y.z» by id, and the step that turns `[n]` into real citations and detects «No consta». `langchain-huggingface` was left out because it would have changed `huggingface_hub`, on which the embedding model depends.
+- **Same prompt, not the same text.** 9 answers changed wording with the same retrieved fragments, the same prompt, model and temperature: LangChain calls Ollama's native API, plain Python its OpenAI-compatible endpoint, and greedy decoding can break near-ties differently. Correctness only changed where the retrieved context changed.
+- **Approximate search is not deterministic across days.** The one-line «met» definition was found on 19 November and missed on 1 December by the same code. Baselines are only compared with runs on the same index and the same day.
+
+Decision (ADR-009): the main line stays in plain Python; the port stays as an optional extra.
+
+---
+
+## Evaluation results
+
+Baseline v0, measured on 16-17 November 2026 with `eval/run_eval.py` on the 42-question golden set (36 answerable, 6 not in the RITE). Embeddings `multilingual-e5-base`, k = 5, generator `qwen3:4b-instruct`.
+
+| Pipeline | Hit rate@5 | Recall@5 | MRR | Correct | Complete | Faithful (judge) | Invents when the answer is absent |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Plain Python (v0) | 0.86 | 0.85 | 0.70 | 0.76 | 0.74 | 0.90 (0.83 by reference labels) | 0 / 6 |
+| LangChain port (2B) | 0.86 | 0.85 | 0.70 | 0.79 | 0.76 | not judged | 0 / 6 |
+
+- **Correct / complete** are graded by code; *complete* also requires citing every expected unit.
+- **Faithful** is the judge's rate on the 30 answers that claim something.
+- Of the 10 wrong answers, **7 are retrieval failures** and 3 are generation failures: retrieval is the bottleneck.
+- **Weakest point: prohibitions** (1 of 4 correct), because of the vocabulary gap between users and the regulation. hit@10 equals hit@5, so a larger k does not help. When the right fragment is missing, the model does not say «No consta»: it answers «Yes, you can» (q28-q30), the most dangerous kind of error.
+- The LangChain row was measured on 1-2 December 2026, with a plain-Python retrieval run on the same day for comparison: retrieval is identical (41 of 42 result lists, same scores). Its +0.02 in correct answers comes from one question (q07) whose fragment the approximate HNSW search happened to find that day: noise, not the framework.
+
+Reproduce: `python eval/run_eval.py --pipeline pure` (retrieval) and `python eval/run_eval.py --pipeline pure --stage generation` (needs Ollama). Dated results are kept in `eval/results/`.
+
+---
+
+## Key design decisions
+
+Each one is recorded in [`docs/decisions.md`](docs/decisions.md) ([Spanish](docs/decisions.es.md)) with its context, the options considered, the decision, and **how we would know it was wrong**.
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 001 | Plain Python first, LangChain later | Framework defaults hide exactly what has to be understood: how documents are split, what prompt is sent, how fragments are selected. |
+| 002 | 3-4B model in Q4 | A 4 GB GPU with ~2 GB free. Fewer fragments fit in the prompt, so chunking and re-ranking matter more. |
+| 003 | Conda for the interpreter only, pip + `pyproject.toml` | The same dependency declaration works on the laptop and in a Docker image. |
+| 004 | RITE from the BOE **PDF**, keeping layout signals | PDF is the realistic case (UNE standards, manuals exist only as PDF); fail early if the body is not found. |
+| 005 | Chunking by the regulation's structure | One chunk = one unit of meaning = one citation; stable ids make the golden set possible. |
+| 006 | `multilingual-e5-base` on CPU | Good Spanish, 512-token window; chunks measured in tokens; the required prefixes are handled explicitly. |
+| 007 | `qwen3:4b-instruct`, citations by label only | The model cannot invent an article number; «No consta» when the context lacks the answer. |
+| 008 | Golden set by unit, grade by code, LLM judge only as an alarm | A 4B judge missed 2 of 5 unfaithful answers, including «Yes, you can install a coal boiler». |
+| 009 | Main line stays in plain Python; LangChain port kept as an optional extra | Same results within noise; every piece specific to this project (citations, lookup by id, «No consta») had to be written by hand anyway. |
+
+Planned next: Postgres + pgvector instead of Chroma (Phase 3: a container, SQL, metadata filtering for free), hybrid search for codes and article numbers (Phase 5), and a knowledge graph for "modifies / references" relations that vector search cannot see (Phase 6).
+
+---
 
 ## How to run
 
 _Target from Phase 3 onwards: a single `docker compose up`._
 
-### Development setup
-
-Requires Git and Miniconda (or any Python 3.12 installation).
+Requires Git and Miniconda (or any Python 3.12), and [Ollama](https://ollama.com) with the generator: `ollama pull qwen3:4b-instruct`.
 
 ```bash
 conda create -n rag-normainst python=3.12
 conda activate rag-normainst
-python -m pip install -e .
+python -m pip install -e ".[dev]"
 cp .env.example .env    # Windows: copy .env.example .env
 ```
 
-Check that the package is installed in the active environment:
-
-```bash
-python -c "import rag_normainst; print(rag_normainst.__file__)"
-```
-
-The printed path should point to `src/rag_normainst/__init__.py` inside this repository.
-
-### Build the index and ask a question
-
-Download the consolidated RITE from the BOE (BOE-A-2007-15820) into `data/raw/`. It is not stored in this repository. Install [Ollama](https://ollama.com) and pull the generator: `ollama pull qwen3:4b-instruct`.
+Download the consolidated RITE from the BOE (`BOE-A-2007-15820`) into `data/raw/` (it is not stored in this repository), then build the index and ask:
 
 ```bash
 python -m rag_normainst.ingest.extract data/raw/BOE-A-2007-15820-consolidado.pdf
@@ -49,37 +233,42 @@ python -m rag_normainst.store data/processed/BOE-A-2007-15820-consolidado.chunks
 python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"
 ```
 
-Example output:
+Tests: `python -m pytest` (about 70 tests: extraction, chunking, store, retrieval, generation with a fake LLM, metrics and judge).
+
+---
+
+## Repository layout
 
 ```
-21...23 ºC [1]
-
-fuentes:
-  [1] RITE, IT 1.1.4.1.2. Temperatura operativa y humedad relativa (pág. 29)
+src/rag_normainst/
+  ingest/extract.py      PDF -> lines with layout signals
+  ingest/chunk.py        lines -> structure-aware chunks
+  embeddings.py          embedding model, prefixes and window in one place
+  store.py               Chroma index
+  retrieve.py            lookup by id + top-k similarity
+  generate.py            prompt, labels -> citations, «No consta»
+  pipeline.py            RAG.answer(question)
+  metrics.py             hit@k, recall@k, MRR, grading by code
+  judge.py               LLM judge for faithfulness
+  langchain_port/        Phase 2B
+eval/
+  golden_set.jsonl       42 reference questions
+  run_eval.py            evaluation of any pipeline
+  calibrate.py           judge calibration
+  results/               dated results
+docs/
+  plan.md                phases and tasks
+  decisions.md           decision log (ADR-001…008)
+  dashboard/index.html   progress dashboard
+tests/
 ```
 
-The model only writes the label `[1]`; the article, title and page come from the chunk metadata, so a citation always points to a real fragment. If the retrieved fragments do not contain the answer, the reply is "No consta en el RITE." Run the tests with `python -m pip install -e ".[dev]"` and `python -m pytest`.
-
-## Evaluation results
-
-Baseline v0, measured on 16-17 November 2026 with `eval/run_eval.py` on a 42-question golden set (`eval/golden_set.jsonl`: 36 answerable, 6 whose answer is not in the RITE, 8 held out). Embeddings `multilingual-e5-base`, k = 5, generator `qwen3:4b-instruct`. Retrieval and generation are measured separately ([ADR-008](docs/decisions.md)).
-
-| Pipeline | Hit rate@5 | Recall@5 | MRR | Correct | Complete | Faithful (judge) | Invents when the answer is absent |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Plain Python (v0) | 0.86 | 0.85 | 0.70 | 0.76 | 0.74 | 0.90 (0.83 by reference labels) | 0 / 6 |
-| LangChain port | – | – | – | – | – | – | – |
-
-- **Correct / complete** are graded by code: required facts present, no forbidden facts, «No consta» exactly when it should; *complete* also requires citing every expected unit.
-- **Faithful** is the LLM judge's rate on the 30 answers that claim something. The judge agreed with the reference labels on 28/30 (Cohen's kappa 0.71) but let 2 unfaithful answers through, so it is used as an alarm, not as the grade.
-- Of the 10 failures, 7 are retrieval failures (the required facts never reached the model) and 3 are generation failures.
-- Weakest point: prohibitions (1 of 4 correct). User wording («coal boiler», «storage room») does not match the regulation's («fossil solid fuels», «non-habitable rooms»); hit@10 equals hit@5, so a larger k does not help. When the right fragment is missing, the model does not say «No consta»: it answers «Yes, you can» from unrelated fragments (q28-q30).
-
-Reproduce: `python eval/run_eval.py --pipeline pure` (retrieval) and `python eval/run_eval.py --pipeline pure --stage generation` (needs Ollama). Dated results are kept in `eval/results/`.
-
-## Design decisions
-
-Every significant choice and its reasoning is recorded in [`docs/decisions.md`](docs/decisions.md).
+---
 
 ## Data and copyright
 
-No regulation PDFs are stored in this repository. BOE texts are freely accessible and can be downloaded by the user; UNE standards are copyrighted and are not part of the corpus. At most, a small sample of freely available text is included under `data/sample/` for testing.
+No regulation PDFs are stored in this repository. BOE texts are freely accessible and can be downloaded by the user; UNE standards are copyrighted and are not part of the corpus. At most, a small sample of freely available text goes under `data/sample/` for testing. The project handles public regulatory documents only, no personal data.
+
+## License
+
+[MIT](LICENSE)

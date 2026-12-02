@@ -6,6 +6,37 @@ One entry per decision: context, options considered, decision, and how we will k
 
 ---
 
+## ADR-009 · LangChain port: kept as an optional extra; the main line stays in plain Python
+
+**Date:** 2026-12-02 · **Status:** accepted
+
+**Context.** Phase 2B rebuilt the RAG with LangChain behind the same `answer()` interface and measured it with the same golden set, to answer with numbers what the framework gives and what it hides (ADR-001).
+
+**What replaced what.**
+
+| LangChain | Plain Python (Phase 1) | Note |
+| --- | --- | --- |
+| `Document` | a line of `chunks.jsonl` | metadata must travel intact to cite |
+| `Embeddings` (own class `E5Embeddings`) | `embeddings.py` | `HuggingFaceEmbeddings` would not add e5's `query:` / `passage:` prefixes |
+| `Chroma` (langchain-chroma) | `store.py` | connected to the existing cosine collection; new LangChain collections use L2 |
+| `BaseRetriever` (own `CitedUnitRetriever`) | `Retriever.search_with_lookup` | k = 5 (default 4); lookup of a cited IT by id does not exist in LangChain |
+| `ChatPromptTemplate` | `build_messages` + `format_context` | a test requires identical messages |
+| `ChatOllama` | `make_client` + `generate` | temperature 0, `num_ctx` 4096; native Ollama API instead of `/v1` |
+| LCEL chain | `RAG.answer` | — |
+| — | `parse_citations`, `is_no_consta` | still plain Python, at the end of the chain |
+
+**Results.** Retrieval on the same day: identical (41/42 lists, same scores, hit@5 0.86, MRR 0.70). Generation: 0.79 correct vs 0.76; the difference is one question (q07) whose fragment the approximate HNSW search found that day. With the same context, 32/42 answers are word-identical; the rest differ in wording only. Code: 138 own lines vs 238, but the port reuses about 35 lines of plain Python and needed three custom pieces. Dependencies: 3 direct, 15 packages in total; `langchain-huggingface` was left out because it would have changed `huggingface_hub`.
+
+**Decision.** The main line stays in plain Python. The port stays in `src/rag_normainst/langchain_port/` as the optional extra `[langchain]`, evaluated with `run_eval.py --pipeline langchain`.
+
+**When yes, when no.**
+- Yes: quick prototypes; frequent changes of provider or vector store; teams that already use it; when streaming, batching, tracing or agents (Phase 7, LangGraph) would otherwise be written by hand.
+- No: when the critical pieces are the ones the framework does not have (here citations, lookup by id, «No consta»); when every step must be explained and audited; when a large, fast-moving dependency tree outweighs ~200 own lines.
+
+**How we will know it was wrong.** If later phases (hybrid search, re-ranking, agents) need many integrations that LangChain already provides and the plain-Python version starts duplicating them, move the main line to the framework and record it here.
+
+---
+
 ## ADR-008 · Evaluation: golden set by unit, code-based grading first, LLM judge only as an alarm
 
 **Date:** 2026-11-18 · **Status:** accepted

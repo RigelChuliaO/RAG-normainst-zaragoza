@@ -418,7 +418,7 @@ footer{color:var(--muted); font-size:13px}
    Cada tarea es [texto, hecha, horas estimadas]. Las horas de cada fase suman sus h. El estado de cada fase se calcula a partir de sus tareas:
    todas hechas = terminada; alguna hecha = en curso; ninguna = pendiente.
    Actualizado el 13 de noviembre de 2026. */
-const UPDATED = "18 de noviembre de 2026";
+const UPDATED = "2 de diciembre de 2026";
 const PHASES = [
   {id:"f0", name:"F0 · Repositorio", h:2, s:1, e:1, core:true,
    goal:"Repositorio en GitHub, entorno conda solo para el intérprete con dependencias en pyproject.toml, paquete instalable con src layout, .gitignore con .env, .gitattributes, licencia MIT, README inicial y registro de decisiones.",
@@ -503,12 +503,12 @@ const PHASES = [
    check:"Imprimes el prompt real que envía LangChain y lo comparas con el tuyo antes de evaluar.",
    out:"Tabla Python puro vs LangChain en el README: métricas, líneas de código y dependencias.",
    tasks:[{g:null, items:[
-     ["Tabla: cada abstracción de LangChain frente a la función de la Fase 1 que sustituye", false, 0.5],
-     ["langchain_port/pipeline.py con la misma interfaz answer(), reutilizando el chunking propio", false, 2.5],
-     ["Imprimir el prompt real que envía LangChain y alinear k y prompt con los tuyos", false, 0.75],
-     ["run_eval.py --pipeline langchain", false, 0.5],
-     ["Tabla Python puro vs LangChain en el README (métricas, líneas de código, dependencias)", false, 1],
-     ["Cuándo SÍ y cuándo NO usar el framework, por escrito en decisions.md", false, 0.75]]}]},
+     ["Tabla de equivalencias LangChain / Fase 1 (ADR-009)", true, 0.5],
+     ["langchain_port: retrieval.py y pipeline.py sobre tu índice, E5Embeddings propia", true, 2.5],
+     ["Prompt idéntico (prueba), k = 5; sin prefijos e5 el hit@5 baja de 0,89 a 0,83", true, 0.75],
+     ["run_eval --pipeline langchain: recuperación idéntica; 0,79 frente a 0,76 por ruido de HNSW", true, 0.5],
+     ["Tabla en el README: 238 frente a 138 líneas, 15 paquetes más", true, 1],
+     ["ADR-009: la línea principal sigue en Python llano", true, 0.75]]}]},
   {id:"f3", name:"F3 · Docker", h:12, s:5, e:6, core:true,
    goal:"Imagen frente a contenedor, Dockerfile, capas y caché, volúmenes, redes y docker compose. Postgres con pgvector en un segundo contenedor.",
    concepts:["Por qué un contenedor y no instalar en la máquina","Qué se pierde al borrar un contenedor y qué no","Cómo se hablan dos contenedores","Por qué CUDA y torch complican las imágenes de IA"],

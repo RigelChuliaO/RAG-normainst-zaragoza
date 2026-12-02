@@ -6,9 +6,9 @@
 
 > Si retomas el proyecto en una conversación nueva, empieza por aquí.
 
-**Fase actual:** **Fase 2B (port a LangChain)**. La **Fase 2 está cerrada**: golden set de 42 preguntas, evaluación de recuperación y generación, juez LLM calibrado (ADR-008) y baseline v0 en el README. La Fase 1: 1 extracción (`c30e6b6`, ADR-004), 2 chunking (`d07eb06`, ADR-005), 3 embeddings e índice (`af06419`, ADR-006), 4 recuperación (`ae8cb8e`) y 5 generación (`50f8941`, ADR-007).
+**Fase actual:** **Fase 3 (Docker)**. La **Fase 2B está cerrada**: port a LangChain con los mismos resultados dentro del ruido; ADR-009 (la línea principal sigue en Python llano). Fase 2 (`e409e93`): golden set, evaluación, juez calibrado (ADR-008) y baseline v0. Fase 1: `c30e6b6`, `d07eb06`, `af06419`, `ae8cb8e`, `50f8941` (ADR-004 a 007).
 
-**Siguiente tarea:** la primera casilla sin marcar de la Fase 2B, en [Tareas por fase](#tareas-por-fase).
+**Siguiente tarea:** la primera casilla sin marcar de la Fase 3, en [Tareas por fase](#tareas-por-fase).
 
 ### Progreso
 
@@ -19,14 +19,14 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 | F0 · Repositorio y esqueleto | ✅ | 9 / 9 | 2 / 2 h |
 | F1 · RAG mínimo en Python puro | ✅ | 31 / 31 | 14 / 14 h |
 | F2 · Evaluación | ✅ | 10 / 10 | 8 / 8 h |
-| F2B · Port a LangChain | ⬜ | 0 / 6 | 0 / 6 h |
+| F2B · Port a LangChain | ✅ | 6 / 6 | 6 / 6 h |
 | F3 · Docker | ⬜ | 0 / 11 | 0 / 12 h |
 | F4 · API e interfaz | ⬜ | 0 / 8 | 0 / 8 h |
 | F5 · Búsqueda híbrida y re-ranking | ⬜ | 0 / 6 | 0 / 10 h |
 | F6 · Grafo de conocimiento | ⬜ | 0 / 8 | 0 / 20 h |
 | F7 · Function calling y agentes | ⬜ | 0 / 7 | 0 / 12 h |
 | F8 · Airflow (opcional) | ⬜ | 0 / 6 | 0 / 20 h |
-| **Total** | | **50 / 102** | **24 / 112 h** |
+| **Total** | | **56 / 102** | **30 / 112 h** |
 
 **Cómo se trabaja en local (para no repetir errores ya cometidos):**
 
@@ -233,14 +233,14 @@ Se marcan con `[x]` al terminarlas, y se actualiza la tabla de [Progreso](#progr
 - [x] Baseline v0 publicada en el README. · *0,25 h*
 - [x] Commit de la Fase 2. *Mensaje en `.git/MSG_F2_RECUPERACION.txt`.* · *0,25 h*
 
-### F2B · Port a LangChain ⬜
+### F2B · Port a LangChain ✅
 
-- [ ] Tabla: cada abstracción de LangChain frente a la función de la Fase 1 que sustituye. · *0,5 h*
-- [ ] `langchain_port/pipeline.py` con la misma interfaz `answer()`, reutilizando el chunking propio. · *2,5 h*
-- [ ] Imprimir el prompt real que envía LangChain y alinear `k` y prompt con los tuyos. · *0,75 h*
-- [ ] `run_eval.py --pipeline langchain`. · *0,5 h*
-- [ ] Tabla Python puro vs LangChain en el README (métricas, líneas de código, dependencias). · *1 h*
-- [ ] Cuándo SÍ y cuándo NO usar el framework, por escrito en `decisions.md`. · *0,75 h*
+- [x] Tabla: cada abstracción de LangChain frente a la función de la Fase 1 que sustituye. *En ADR-009.* · *0,5 h*
+- [x] `langchain_port/pipeline.py` con la misma interfaz `answer()`, reutilizando el chunking propio. *En `src/rag_normainst/langchain_port/` (`retrieval.py`, `pipeline.py`), sobre el mismo índice. Sin `langchain-huggingface` (cambiaría `huggingface_hub`): clase `E5Embeddings` propia con prefijos.* · *2,5 h*
+- [x] Imprimir el prompt real que envía LangChain y alinear `k` y prompt con los tuyos. *`--show-prompt` y una prueba que exige mensajes idénticos carácter a carácter; k = 5; coseno. Sin prefijos e5: 40/42 listas cambian y hit@5 baja de 0,89 a 0,83 sin ningún error.* · *0,75 h*
+- [x] `run_eval.py --pipeline langchain`. *Recuperación idéntica el mismo día (41/42 listas, hit@5 0,86, MRR 0,70); generación 0,79 correctas frente a 0,76 por una sola pregunta (q07, ruido de HNSW); 32/42 respuestas idénticas palabra por palabra.* · *0,5 h*
+- [x] Tabla Python puro vs LangChain en el README (métricas, líneas de código, dependencias). *238 frente a 138 líneas propias (+ ~35 reutilizadas); 3 dependencias directas, 15 paquetes.* · *1 h*
+- [x] Cuándo SÍ y cuándo NO usar el framework, por escrito en `decisions.md`. *ADR-009: la línea principal sigue en Python llano; el port queda como extra opcional.* · *0,75 h*
 
 ### F3 · Docker ⬜
 
@@ -356,9 +356,8 @@ RAG/
 │   ├── store.py             # índice en Chroma (coseno, idempotente, red de seguridad)
 │   ├── retrieve.py          # búsqueda top-k: Chroma y NumPy a mano
 │   ├── generate.py
-│   └── pipeline.py          # answer(question) -> Answer
-├── langchain_port/          # Fase 2B
-│   └── pipeline.py          # misma interfaz answer()
+│   ├── pipeline.py          # answer(question) -> Answer
+│   └── langchain_port/      # Fase 2B: retrieval.py y pipeline.py, misma interfaz answer()
 ├── eval/
 │   ├── golden_seed.jsonl    # ✅ semilla: 6 preguntas con el chunk esperado
 │   ├── golden_set.jsonl     # tus preguntas de referencia

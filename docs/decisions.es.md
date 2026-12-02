@@ -8,6 +8,37 @@ Una entrada por decisión: contexto, opciones consideradas, decisión y cómo sa
 
 ---
 
+## ADR-009 · Port a LangChain: queda como extra opcional; la línea principal sigue en Python llano
+
+**Fecha:** 2026-12-02 · **Estado:** aceptada
+
+**Contexto.** La Fase 2B reconstruyó el RAG con LangChain detrás de la misma interfaz `answer()` y lo midió con el mismo golden set, para responder con números qué da y qué esconde el framework (ADR-001).
+
+**Qué sustituyó a qué.**
+
+| LangChain | Python llano (Fase 1) | Nota |
+| --- | --- | --- |
+| `Document` | una línea de `chunks.jsonl` | los metadatos tienen que viajar enteros para citar |
+| `Embeddings` (clase propia `E5Embeddings`) | `embeddings.py` | `HuggingFaceEmbeddings` no pondría los prefijos `query:` / `passage:` de e5 |
+| `Chroma` (langchain-chroma) | `store.py` | conectado a la colección existente en coseno; las colecciones nuevas de LangChain usan L2 |
+| `BaseRetriever` (propio, `CitedUnitRetriever`) | `Retriever.search_with_lookup` | k = 5 (por defecto 4); la búsqueda por id de una IT citada no existe en LangChain |
+| `ChatPromptTemplate` | `build_messages` + `format_context` | una prueba exige mensajes idénticos |
+| `ChatOllama` | `make_client` + `generate` | temperatura 0, `num_ctx` 4096; API nativa de Ollama en lugar de `/v1` |
+| cadena LCEL | `RAG.answer` | — |
+| — | `parse_citations`, `is_no_consta` | siguen en Python llano, al final de la cadena |
+
+**Resultados.** Recuperación el mismo día: idéntica (41/42 listas, mismas puntuaciones, hit@5 0,86, MRR 0,70). Generación: 0,79 correctas frente a 0,76; la diferencia es una pregunta (q07) cuyo trozo la búsqueda aproximada HNSW encontró ese día. Con el mismo contexto, 32/42 respuestas son idénticas palabra por palabra; el resto solo cambian la redacción. Código: 138 líneas propias frente a 238, pero el port reutiliza unas 35 líneas de Python llano y necesitó tres piezas a medida. Dependencias: 3 directas, 15 paquetes en total; se dejó fuera `langchain-huggingface` porque habría cambiado `huggingface_hub`.
+
+**Decisión.** La línea principal sigue en Python llano. El port se queda en `src/rag_normainst/langchain_port/` como extra opcional `[langchain]`, evaluado con `run_eval.py --pipeline langchain`.
+
+**Cuándo sí, cuándo no.**
+- Sí: prototipos rápidos; cambios frecuentes de proveedor o de almacén vectorial; equipos que ya lo usan; cuando el streaming, el procesamiento por lotes, las trazas o los agentes (Fase 7, LangGraph) habría que escribirlos a mano.
+- No: cuando las piezas críticas son justo las que el framework no tiene (aquí las citas, la búsqueda por id y el «No consta»); cuando cada paso tiene que poder explicarse y auditarse; cuando un árbol de dependencias grande y cambiante pesa más que unas 200 líneas propias.
+
+**Cómo sabremos si era un error.** Si las fases siguientes (búsqueda híbrida, re-ranking, agentes) necesitan muchas integraciones que LangChain ya trae y la versión en Python llano empieza a duplicarlas, se pasa la línea principal al framework y se deja constancia aquí.
+
+---
+
 ## ADR-008 · Evaluación: golden set por unidad, nota por código y juez LLM solo como alarma
 
 **Fecha:** 2026-11-18 · **Estado:** aceptada

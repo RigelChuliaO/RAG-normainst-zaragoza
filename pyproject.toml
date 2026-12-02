@@ -29,6 +29,16 @@ dependencies = [
 dev = [
     "pytest",
 ]
+# Fase 2B: el port a LangChain, para comparar con la línea principal (Python puro).
+# Opcional a propósito: el RAG principal NO depende de LangChain.
+# Sin langchain-huggingface: cambiaría huggingface_hub (del que dependen
+# sentence-transformers y transformers); los embeddings van con una clase propia.
+# Se instala con: python -m pip install -e ".[dev,langchain]"
+langchain = [
+    "langchain-core",
+    "langchain-chroma",
+    "langchain-ollama",
+]
 
 [tool.pytest.ini_options]
 # Dónde buscar las pruebas, para que "python -m pytest" no recorra data/ ni otras carpetas.

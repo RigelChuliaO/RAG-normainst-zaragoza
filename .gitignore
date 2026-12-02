@@ -23,3 +23,6 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Análisis del repositorio (dashboard generado)
+analisis-repo/
