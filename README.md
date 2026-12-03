@@ -52,7 +52,7 @@ Short video explanations of each phase, generated with **NotebookLM** from the p
 | --- | --- | --- |
 | Overview | _link pending_ | The problem, the plan and why the phases are in this order |
 | Phase 1 · Minimal RAG | _link pending_ | Extraction, chunking, embeddings, vector store, prompt with citations |
-| Phase 2 · Evaluation | _link pending_ | Golden set, hit@k / recall@k / MRR, grading by code, LLM as a judge |
+| Phase 2 · Evaluation | [Auditing a RAG step by step](https://youtu.be/9KM8fFUDQXw) (in Spanish) | Golden set, hit@k / recall@k / MRR, grading by code, LLM as a judge |
 
 <!--
 How to add a video:
@@ -139,19 +139,37 @@ Built in five pieces, each one with its tests and, where needed, its decision re
 4. **Retrieval** (`retrieve.py`). Top-k by cosine similarity, plus a shortcut: if the question names an IT or an article, that chunk is fetched by id first. Semantic search is bad at codes and numbers; this fixed the first such failure.
 5. **Generation** (`generate.py`, `pipeline.py`, ADR-007). The prompt numbers the fragments `[1]…[k]` and the model may only write those labels; code translates them into article, title and page from the metadata. If the fragments do not contain the answer, the model must reply exactly «No consta en el RITE.». Temperature 0; the code stops if the prompt would overflow the 4096-token window instead of letting Ollama cut it silently. Model: `qwen3:4b-instruct` (the default `qwen3:4b` tag always reasons first; the 1.7B model was not faster overall and did not cite).
 
-### Phase 2 · Evaluation
+### Phase 2 · Evaluation before any improvement
 
-The author already did this in production (hallucination checks, error dashboards, regression tests on prompt changes); this phase gave it the standard vocabulary and took it further.
+> **The idea.** "It seems to work" is not a measurement. A RAG can fail in two different places: it can **find the wrong passages**, or it can **answer badly from the right ones**. Each failure has a different fix (better search in the first case, a better prompt or model in the second), so they are measured separately, on a fixed set of questions whose correct answers are known in advance: the **golden set**.
 
-- **Golden set** (`eval/golden_set.jsonl`): 42 questions of 14 types, 6 whose answer is *not* in the RITE, 8 held out. Expected sources are recorded **by regulation unit**, not by chunk id, so the set survives chunking changes.
-- **Retrieval** measured on its own: hit@k, recall@k, MRR (`metrics.py`).
-- **Answers graded by code**, not by an LLM: required facts present, forbidden facts absent, «No consta» exactly when it should, expected units cited. Every failure is diagnosed as a *retrieval failure* (the facts never reached the model) or a *generation failure*.
-- **LLM as a judge** (`judge.py`) for faithfulness, which code cannot check, **calibrated** against reference labels (`eval/calibrate.py`): 28/30 agreement, Cohen's kappa 0.71, but it let 2 of 5 unfaithful answers through. So it is an alarm, not the grade (ADR-008).
-- Reviewing every failure by hand also uncovered 3 bugs in the grader and 3 errors in the answer key. They were fixed before publishing the baseline.
+I already did this kind of work in production (hallucination checks, dashboards showing where a classifier failed, regression tests before changing a prompt). This phase gave it the standard vocabulary and took it further.
 
-### Phase 2B · Port to LangChain
+**1. The golden set** (`eval/golden_set.jsonl`). 42 questions of 14 types: definitions, thresholds, values in tables, obligations, prohibitions… For each one I recorded the expected answer, the regulation units that support it, and the facts that must (or must not) appear in a correct answer.
 
-The same pipeline rebuilt with LangChain abstractions (`src/rag_normainst/langchain_port/`) behind the same `answer()` interface, **reusing the hand-written chunker and index**, so the comparison measures the framework and not a different chunking. Installed as an optional extra: `python -m pip install -e ".[dev,langchain]"`.
+- **6 questions have no answer in the RITE.** They check that the system says «No consta» instead of inventing something.
+- **8 questions are held out** (*holdout*) and never looked at while tuning, so the final numbers are not flattered by tuning to the test.
+- Expected sources are recorded **by regulation unit** (article, IT, definition), not by chunk id, so the set survives any future change in chunking.
+
+**2. Measuring retrieval: did the right article reach the model?** (`metrics.py`)
+
+- **hit@k**: the share of questions with at least one correct article among the first k results.
+- **recall@k**: when a question needs several articles, the share of them that were found.
+- **MRR** (*mean reciprocal rank*): rewards finding the right article *early*. First place scores 1, second 1/2, third 1/3… averaged over all questions.
+
+**3. Measuring answers, by code.** For each question, code checks that the required facts are there (e.g. «21» and «23 ºC»), that the forbidden ones are not, that «No consta» appears exactly when it should, and that the expected units are cited. It is strict and blind to style, but reproducible and free. Then every wrong answer is classified: did the needed facts reach the model? If not, it is a **retrieval failure**; if they did, a **generation failure**.
+
+**4. An LLM as a judge, calibrated.** Code cannot tell whether an answer is *faithful*, that is, whether it says only what the passages say. For that I used the language model as a judge (`judge.py`). A judge has to be validated before you trust it, so I compared its verdicts with reference labels on 30 answers (`eval/calibrate.py`): it agreed on 28 (Cohen's kappa 0.71, agreement corrected for chance), **but let 2 of 5 unfaithful answers through**, including «Yes, you can install a coal boiler in a new house». So the judge is an alarm, and the official grade comes from code (ADR-008).
+
+**5. Checking the checker.** Reading every failure by hand turned up 3 bugs in the grading code and 3 mistakes in the answer key, all fixed before publishing the baseline. An evaluation is software too, and it has bugs.
+
+**What it found:** retrieval is the bottleneck (7 of the 10 wrong answers never had the facts in front of the model), and the worst category is prohibitions, because users and the regulation use different words. The numbers are in [Evaluation results](#evaluation-results).
+
+### Phase 2B · The same RAG in LangChain
+
+> **The idea.** A framework saves code, but it also takes decisions for you: a default prompt, a default number of results, a default distance, a default way of splitting text. To know what it gives and what it hides, I rebuilt the same RAG with it and ran it through the same test. The comparison is only fair if everything else is equal, so the LangChain version (`src/rag_normainst/langchain_port/`) sits behind the same `answer()` interface and **reuses my chunker and my index**: any difference comes from the framework. It is installed as an optional extra: `python -m pip install -e ".[dev,langchain]"`.
+
+**The result, with numbers:**
 
 | | Plain Python (v0) | LangChain port |
 | --- | --- | --- |
@@ -161,14 +179,16 @@ The same pipeline rebuilt with LangChain abstractions (`src/rag_normainst/langch
 | Own lines of code (retrieval + generation, no comments) | 238 | 138, plus ~35 reused from plain Python |
 | Packages added | — | 3 direct, 15 in total |
 
-What was learned:
+In short: the same answers within noise, about 100 fewer lines of my own code, and 15 more packages to maintain.
 
-- **Defaults are the trap.** Without the `query:` / `passage:` prefixes that e5 needs, 40 of 42 result lists change and hit@5 drops from 0.89 to 0.83 with no error at all. The same goes for `k` (4 by default, 5 here) and the L2 distance LangChain uses for new collections (cosine here). A test checks that LangChain's prompt is identical, character by character, to the hand-written one.
-- **What the framework did not give** had to be written by hand: an `Embeddings` class with the prefixes, a retriever that looks up a cited «IT x.y.z» by id, and the step that turns `[n]` into real citations and detects «No consta». `langchain-huggingface` was left out because it would have changed `huggingface_hub`, on which the embedding model depends.
-- **Same prompt, not the same text.** 9 answers changed wording with the same retrieved fragments, the same prompt, model and temperature: LangChain calls Ollama's native API, plain Python its OpenAI-compatible endpoint, and greedy decoding can break near-ties differently. Correctness only changed where the retrieved context changed.
-- **Approximate search is not deterministic across days.** The one-line «met» definition was found on 19 November and missed on 1 December by the same code. Baselines are only compared with runs on the same index and the same day.
+**What I learned:**
 
-Decision (ADR-009): the main line stays in plain Python; the port stays as an optional extra.
+- **The defaults are the trap.** The e5 embedding model needs the prefixes `query:` and `passage:`. Without them, 40 of the 42 result lists change and hit@5 drops from 0.89 to 0.83, with no error or warning anywhere. The same goes for `k` (4 by default, 5 here) and the distance LangChain uses for new collections (L2 by default, cosine here). A test now checks that LangChain's prompt is identical, character by character, to the hand-written one.
+- **What the framework does not give, you write anyway.** Everything specific to this project had to be written by hand: an `Embeddings` class with the prefixes, a retriever that looks up a cited «IT x.y.z» by id, and the step that turns `[n]` into real citations and detects «No consta». I left out `langchain-huggingface` because it would have changed the version of `huggingface_hub` that the embedding model depends on.
+- **Same prompt does not mean same text.** 9 answers changed wording with the same fragments, prompt, model and temperature. LangChain calls Ollama's native API and my code calls its OpenAI-compatible endpoint, and greedy decoding can break near-ties differently. Correctness only changed where the retrieved context changed.
+- **Approximate search is not deterministic from one day to the next.** HNSW finds the *approximately* closest vectors. The one-line definition of «met» was found on 19 November and missed on 1 December by the same code. So a baseline is only compared with runs on the same index and the same day.
+
+**Decision (ADR-009):** the main line stays in plain Python, and the port stays as an optional extra. LangChain did not improve the results, and the pieces that make this project work had to be written by hand either way. I would choose it when a team already uses it, or when I need many integrations (loaders, vector stores, models) quickly and can afford to check its defaults.
 
 ---
 
