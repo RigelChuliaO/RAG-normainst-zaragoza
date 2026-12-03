@@ -6,6 +6,10 @@ Ask questions in natural language about Spanish technical installation regulatio
 
 The current corpus is the **RITE** (Regulation on Thermal Installations in Buildings, Royal Decree 1027/2007, `BOE-A-2007-15820`, consolidated text of 2 August 2022).
 
+**A learning project.** I am building this RAG to learn its concepts end to end — chunking, embeddings, vector search, generation with citations and evaluation — first in plain Python, to see what each piece does, and then with LangChain, compared on the same metrics.
+
+🎬 **Video walkthrough** (in Spanish; summaries generated with NotebookLM from the project documentation): [1 · Anatomía de un RAG](https://youtu.be/34I0Dvcxy8s) · [2 · Auditar un RAG paso a paso](https://youtu.be/9KM8fFUDQXw)
+
 > **Status (December 2026):** Phases 0, 1 and 2 are finished: a minimal RAG in plain Python works end to end and has a measured baseline. Phase 2B (porting it to LangChain) is finished: same answers within noise, no gain in code size, 15 more packages. Detailed task list: [`docs/plan.md`](docs/plan.md) · Decision log: [`docs/decisions.md`](docs/decisions.md).
 
 ```
@@ -51,8 +55,8 @@ Short video explanations of each phase, generated with **NotebookLM** from the p
 | Phase | Video | What it covers |
 | --- | --- | --- |
 | Overview | _link pending_ | The problem, the plan and why the phases are in this order |
-| Phase 1 · Minimal RAG | _link pending_ | Extraction, chunking, embeddings, vector store, prompt with citations |
-| Phase 2 · Evaluation | [Auditing a RAG step by step](https://youtu.be/9KM8fFUDQXw) (in Spanish) | Golden set, hit@k / recall@k / MRR, grading by code, LLM as a judge |
+| Phase 1 · Minimal RAG | [1 · Anatomía de un RAG](https://youtu.be/34I0Dvcxy8s) (in Spanish) | Extraction, chunking, embeddings, vector store, prompt with citations |
+| Phase 2 · Evaluation | [2 · Auditar un RAG paso a paso](https://youtu.be/9KM8fFUDQXw) (in Spanish) | Golden set, hit@k / recall@k / MRR, grading by code, LLM as a judge |
 
 <!--
 How to add a video:

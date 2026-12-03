@@ -8,6 +8,10 @@ Preguntas en lenguaje natural sobre normativa técnica española de instalacione
 
 El corpus actual es el **RITE** (Reglamento de Instalaciones Térmicas en los Edificios, Real Decreto 1027/2007, `BOE-A-2007-15820`, texto consolidado del 2 de agosto de 2022).
 
+**Un proyecto de aprendizaje.** Construyo este RAG para aprender sus conceptos de principio a fin —chunking, embeddings, búsqueda vectorial, generación con citas y evaluación—, primero en Python llano, para ver qué hace cada pieza, y después con LangChain, comparados con las mismas métricas.
+
+🎬 **Vídeos explicativos** (resúmenes generados con NotebookLM a partir de la documentación del proyecto): [1 · Anatomía de un RAG](https://youtu.be/34I0Dvcxy8s) · [2 · Auditar un RAG paso a paso](https://youtu.be/9KM8fFUDQXw)
+
 > **Estado (diciembre de 2026):** las Fases 0, 1 y 2 están terminadas: un RAG mínimo en Python llano funciona de principio a fin y tiene una línea base medida. La Fase 2B (port a LangChain) está terminada: las mismas respuestas dentro del ruido, nada de ahorro de código y 15 paquetes más. Tareas al detalle: [`docs/plan.md`](docs/plan.md) · Registro de decisiones: [`docs/decisions.es.md`](docs/decisions.es.md).
 
 ```
@@ -53,8 +57,8 @@ Vídeos cortos que explican cada fase, generados con **NotebookLM** a partir de 
 | Fase | Vídeo | Qué cuenta |
 | --- | --- | --- |
 | Visión general | _enlace pendiente_ | El problema, el plan y por qué las fases van en este orden |
-| Fase 1 · RAG mínimo | _enlace pendiente_ | Extracción, chunking, embeddings, almacén vectorial, prompt con citas |
-| Fase 2 · Evaluación | [Auditar un RAG paso a paso](https://youtu.be/9KM8fFUDQXw) | Golden set, hit@k / recall@k / MRR, corrección por código, LLM como juez |
+| Fase 1 · RAG mínimo | [1 · Anatomía de un RAG](https://youtu.be/34I0Dvcxy8s) | Extracción, chunking, embeddings, almacén vectorial, prompt con citas |
+| Fase 2 · Evaluación | [2 · Auditar un RAG paso a paso](https://youtu.be/9KM8fFUDQXw) | Golden set, hit@k / recall@k / MRR, corrección por código, LLM como juez |
 
 <!--
 Cómo añadir un vídeo:
