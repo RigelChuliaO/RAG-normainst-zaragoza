@@ -257,7 +257,22 @@ python -m rag_normainst.store data/processed/BOE-A-2007-15820-consolidado.chunks
 python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"
 ```
 
-Tests: `python -m pytest` (about 70 tests: extraction, chunking, store, retrieval, generation with a fake LLM, metrics and judge).
+### Chat demo (see the RAG from the inside)
+
+A small Streamlit app (`demo/app.py`) to ask questions and watch every step: the retrieved fragments with their similarity and whether the model cited them, the exact prompt, the answer with its sources, and timings. A diagram at the top numbers the steps, and each answer is laid out with the same numbers. It flags «No consta», mixed answers (an answer that also appends «No consta»), invalid citations and answers without citations. A *retrieval only* mode runs without Ollama.
+
+```bash
+python -m pip install -e ".[demo]"
+streamlit run demo/app.py      # opens http://localhost:8501
+```
+
+![Chat demo: the answer with its sources and a warning for a mixed answer](docs/img/demo-chat.png)
+
+*In this example the first paragraph is right (more than 0.28 m³/s of exhaust air, IT 1.2.4.5.2), the second one misreads the pool rule, and the model appends «No consta» at the end: the demo flags it as a mixed answer, one of the defects measured in Phase 2.*
+
+Streamlit and not Gradio because Gradio depends on `huggingface_hub` and could change the version the embedding model relies on. It is an optional extra; the API and interface proper come in Phase 4.
+
+Tests: `python -m pytest` (about 70 tests: extraction, chunking, store, retrieval, generation with a fake LLM, metrics, judge and the LangChain port).
 
 ---
 
@@ -280,9 +295,11 @@ eval/
   run_eval.py            evaluation of any pipeline
   calibrate.py           judge calibration
   results/               dated results
+demo/
+  app.py                 Streamlit chat demo (optional extra [demo])
 docs/
   plan.md                phases and tasks
-  decisions.md           decision log (ADR-001…008)
+  decisions.md           decision log (ADR-001…009)
   dashboard/index.html   progress dashboard
 tests/
 ```

@@ -41,7 +41,7 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 - [x] **Modelo de embeddings:** empezar con `multilingual-e5-base` en CPU; comparar con e5-small y bge-m3 en la Fase 2 (ADR-006).
 - [x] **Tablas en los chunks:** en la Fase 1, texto tal cual + título de la tabla; mejora medible después.
 - [ ] **VRAM (opcional):** el 4b-instruct funciona repartido CPU/GPU en 12-21 s; liberar VRAM lo aceleraría. Con el escritorio abierto hay ~2 GB ocupados; liberarla asignando las aplicaciones de escritorio a la gráfica integrada y medir si Qwen 3-4B en Q4 cabe entero; si no, probar Qwen3 1,7B.
-- [ ] **Completitud y «no consta» (medido en la Fase 2):** completas 0,74; q06 sigue sin la IT 3.8; 5 respuestas mixtas (responden y añaden «No consta»); y cuando la recuperación falla inventa «Sí, puede» (q28-q30). Probar en la Fase 5: reescribir la pregunta al vocabulario del RITE, re-ranking y ajustar la regla 3 del prompt; medir siempre contra la baseline.
+- [ ] **Completitud y «no consta» (medido en la Fase 2):** completas 0,74; q06 sigue sin la IT 3.8; 5 respuestas mixtas (responden y añaden «No consta»); y cuando la recuperación falla inventa «Sí, puede» (q28-q30). Probar en la Fase 5: reescribir la pregunta al vocabulario del RITE, re-ranking y ajustar la regla 3 del prompt; medir siempre contra la baseline. Propuesta para la regla 3 (vista en la demo con la pregunta de los recuperadores de calor): «si los fragmentos no contienen NADA, solo «No consta en el RITE.»; si contienen una parte, responde esa parte con citas y di qué no aparece, sin usar la fórmula».
 - [ ] **Relaciones "modifica" (Fase 6):** no están en el PDF consolidado; hay que sacarlas del HTML o del análisis del BOE.
 - [ ] **Pendiente técnico de la Fase 3:** lockfile con versiones exactas (ver ADR-003).
 
@@ -259,7 +259,7 @@ Se marcan con `[x]` al terminarlas, y se actualiza la tabla de [Progreso](#progr
 - [ ] `Answer` como modelo Pydantic. · *0,5 h*
 - [ ] FastAPI: endpoints de pregunta y salud. · *2 h*
 - [ ] Revisar la documentación automática (`/docs`). · *0,25 h*
-- [ ] Interfaz Streamlit que llama a la API. · *2,5 h*
+- [ ] Interfaz Streamlit que llama a la API. *Adelantada una demo (`demo/app.py`, extra `[demo]`) que usa el RAG directamente, sin API: chat, trozos recuperados con su similitud y si se citaron, prompt exacto, tiempos y avisos (no consta, respuesta mixta, citas inválidas). En la Fase 4 pasará a llamar a la API.* · *2,5 h*
 - [ ] Tercer servicio en el compose. · *1 h*
 - [ ] Capturas y diagrama de arquitectura en el README. · *0,75 h*
 - [ ] Commit de la Fase 4. · *0,25 h*

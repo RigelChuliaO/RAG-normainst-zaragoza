@@ -39,6 +39,12 @@ langchain = [
     "langchain-chroma",
     "langchain-ollama",
 ]
+# Demo de chat con Streamlit (demo/app.py). Opcional: el RAG no la necesita.
+# Streamlit y no Gradio: Gradio depende de huggingface_hub y podría cambiar su versión.
+# Se instala con: python -m pip install -e ".[demo]"
+demo = [
+    "streamlit",
+]
 
 [tool.pytest.ini_options]
 # Dónde buscar las pruebas, para que "python -m pytest" no recorra data/ ni otras carpetas.

@@ -259,7 +259,22 @@ python -m rag_normainst.store data/processed/BOE-A-2007-15820-consolidado.chunks
 python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"
 ```
 
-Pruebas: `python -m pytest` (unas 70: extracción, chunking, almacén, recuperación, generación con un LLM falso, métricas y juez).
+### Demo de chat (ver el RAG por dentro)
+
+Una pequeña aplicación de Streamlit (`demo/app.py`) para hacer preguntas y ver cada paso: los trozos recuperados con su similitud y si el modelo los citó, el prompt exacto, la respuesta con sus fuentes y los tiempos. Un esquema en la parte de arriba numera los pasos, y cada respuesta se presenta con los mismos números. Avisa del «No consta», de las respuestas mixtas (las que responden y además añaden «No consta»), de las citas inválidas y de las respuestas sin citas. Tiene un modo *solo recuperación* que funciona sin Ollama.
+
+```bash
+python -m pip install -e ".[demo]"
+streamlit run demo/app.py      # se abre en http://localhost:8501
+```
+
+![Demo de chat: la respuesta con sus fuentes y el aviso de respuesta mixta](docs/img/demo-chat.png)
+
+*En este ejemplo el primer párrafo es correcto (más de 0,28 m³/s de aire expulsado, IT 1.2.4.5.2), el segundo lee mal la regla de las piscinas y el modelo añade «No consta» al final: la demo lo marca como respuesta mixta, uno de los defectos medidos en la Fase 2.*
+
+Streamlit y no Gradio porque Gradio depende de `huggingface_hub` y podría cambiar la versión de la que depende el modelo de embeddings. Es un extra opcional; la API y la interfaz de verdad llegan en la Fase 4.
+
+Pruebas: `python -m pytest` (unas 70: extracción, chunking, almacén, recuperación, generación con un LLM falso, métricas, juez y port a LangChain).
 
 ---
 
@@ -282,9 +297,11 @@ eval/
   run_eval.py            evaluación de cualquier pipeline
   calibrate.py           calibración del juez
   results/               resultados fechados
+demo/
+  app.py                 demo de chat con Streamlit (extra opcional [demo])
 docs/
   plan.md                fases y tareas
-  decisions.es.md        registro de decisiones (ADR-001…008)
+  decisions.es.md        registro de decisiones (ADR-001…009)
   dashboard/index.html   cuadro de progreso
 tests/
 ```
