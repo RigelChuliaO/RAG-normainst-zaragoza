@@ -24,7 +24,7 @@ import time
 import streamlit as st
 
 from rag_normainst.generate import DEFAULT_LLM, NO_CONSTA, build_messages, generate, make_client
-from rag_normainst.retrieve import Retriever, cited_units
+from rag_normainst.retrieve import BaseRetriever, cited_units, make_retriever
 
 st.set_page_config(page_title="RAG del RITE · demo", layout="wide")
 
@@ -84,8 +84,8 @@ EXAMPLES = [
 
 
 @st.cache_resource(show_spinner="Cargando el modelo de embeddings y el índice (solo la primera vez)…")
-def load_retriever() -> Retriever:
-    return Retriever()          # e5-base en CPU + colección rite_e5-base de chroma/
+def load_retriever() -> BaseRetriever:
+    return make_retriever()     # e5-base en CPU + Chroma o pgvector, según VECTOR_STORE
 
 
 @st.cache_resource

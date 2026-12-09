@@ -16,11 +16,15 @@ readme = "README.md"
 # Minimo de Python. Debe coincidir con el entorno conda y con la imagen Docker de la Fase 3.
 requires-python = ">=3.12"
 # Dependencias de ejecucion. Fase 1: pymupdf (extraccion de PDF) y sentence-transformers (embeddings, trae transformers y torch). chromadb (almacen vectorial embebido) y openai (cliente del LLM, contra el endpoint de Ollama).
+# Fase 3: psycopg (driver de Postgres; [binary] trae libpq compilada, sin instalar nada
+# en el sistema) y pgvector (el tipo vector de Postgres <-> numpy en psycopg).
 dependencies = [
     "pymupdf",
     "sentence-transformers",
     "chromadb",
     "openai",
+    "psycopg[binary]",
+    "pgvector",
 ]
 
 [project.optional-dependencies]

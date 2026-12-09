@@ -19,14 +19,14 @@ import argparse
 import time
 
 from rag_normainst.generate import DEFAULT_LLM, Answer, generate, make_client
-from rag_normainst.retrieve import Retriever
+from rag_normainst.retrieve import make_retriever
 
 
 class RAG:
     """Mantiene cargados el índice, el modelo de embeddings y el cliente del LLM."""
 
     def __init__(self, llm: str = DEFAULT_LLM, k: int = 5, retriever=None, client=None):
-        self.retriever = retriever or Retriever()
+        self.retriever = retriever or make_retriever()   # Chroma o pgvector, según VECTOR_STORE
         self.client = client or make_client()
         self.llm = llm
         self.k = k

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import time
 from datetime import datetime
@@ -191,9 +192,11 @@ def save_result(args, stage: str, summary: dict, rows: list[dict], extra: dict |
     """Guarda el resultado fechado en eval/results/ (la memoria de la regression suite)."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
-    suffix = ("_nolookup" if args.no_lookup else "") + ("_subset" if args.ids else "")
+    store = os.environ.get("VECTOR_STORE") or "chroma"
+    suffix = (("_pgvector" if store == "pgvector" else "") + ("_nolookup" if args.no_lookup else "")
+              + ("_subset" if args.ids else ""))
     out = RESULTS_DIR / f"{stamp}_{args.pipeline}_{stage}_{args.model}{suffix}.json"
-    config = {"pipeline": args.pipeline, "stage": stage, "model": args.model,
+    config = {"pipeline": args.pipeline, "stage": stage, "model": args.model, "store": store,
               "lookup": not args.no_lookup, "golden": args.golden.name, "ids": args.ids,
               "commit": git_commit(), "date": datetime.now().isoformat(timespec="seconds"),
               **(extra or {})}
@@ -268,7 +271,7 @@ def main() -> None:
         rescore(args)
         return
 
-    from rag_normainst.retrieve import Retriever   # aquí: carga torch, que tarda
+    from rag_normainst.retrieve import make_retriever   # aquí: carga torch, que tarda
 
     questions = load_golden(args.golden)
     if args.ids:
@@ -276,7 +279,7 @@ def main() -> None:
         questions = [q for q in questions if q["id"] in wanted]
     t0 = time.perf_counter()
     if args.pipeline == "pure":
-        retriever = Retriever(args.model)
+        retriever = make_retriever(args.model)        # Chroma o pgvector, según VECTOR_STORE
     else:
         from rag_normainst.langchain_port.retrieval import LCRetrieval
         retriever = LCRetrieval(args.model, use_prefixes=(args.pipeline == "langchain"))

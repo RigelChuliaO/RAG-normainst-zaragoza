@@ -12,7 +12,7 @@ El corpus actual es el **RITE** (Reglamento de Instalaciones Térmicas en los Ed
 
 🎬 **Vídeos explicativos** (resúmenes generados con NotebookLM a partir de la documentación del proyecto): [1 · Anatomía de un RAG](https://youtu.be/34I0Dvcxy8s) · [2 · Auditar un RAG paso a paso](https://youtu.be/9KM8fFUDQXw)
 
-> **Estado (diciembre de 2026):** las Fases 0, 1 y 2 están terminadas: un RAG mínimo en Python llano funciona de principio a fin y tiene una línea base medida. La Fase 2B (port a LangChain) está terminada: las mismas respuestas dentro del ruido, nada de ahorro de código y 15 paquetes más. Tareas al detalle: [`docs/plan.md`](docs/plan.md) · Registro de decisiones: [`docs/decisions.es.md`](docs/decisions.es.md).
+> **Estado (diciembre de 2026):** las Fases 0, 1 y 2 están terminadas: un RAG mínimo en Python llano funciona de principio a fin y tiene una línea base medida. La Fase 2B (port a LangChain) está terminada: las mismas respuestas dentro del ruido, nada de ahorro de código y 15 paquetes más. La Fase 3 (Docker) está terminada: `docker compose up` levanta el sistema entero (interfaz de Streamlit + Postgres con pgvector), con los mismos resultados de evaluación y una métrica que ya no cambia de un día para otro. Tareas al detalle: [`docs/plan.md`](docs/plan.md) · Registro de decisiones: [`docs/decisions.es.md`](docs/decisions.es.md).
 
 ```
 > python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"
@@ -80,7 +80,7 @@ flowchart LR
         A[PDF del RITE<br/>BOE, consolidado] --> B[extract.py<br/>líneas + señales de maquetación]
         B --> C[chunk.py<br/>un chunk por artículo / IT / definición]
         C --> D[embeddings.py<br/>multilingual-e5-base, CPU]
-        D --> E[(Chroma<br/>417 chunks)]
+        D --> E[(Postgres + pgvector<br/>417 chunks, búsqueda exacta)]
     end
     subgraph Consulta["Consulta"]
         Q[Pregunta] --> R[retrieve.py<br/>búsqueda por id si se nombra un artículo,<br/>si no, top-5 por similitud del coseno]
@@ -96,6 +96,26 @@ flowchart LR
 ```
 
 Todas las versiones del pipeline están detrás de la misma interfaz, `answer(question) -> Answer` (texto, citas, ids recuperados), así que el script de evaluación compara la versión en Python llano y la de LangChain sin saber qué hay detrás.
+
+**Contenedores (Fase 3).** Todo menos el LLM corre en Docker. Ollama se queda en el equipo para usar la GPU, y los contenedores llegan a él por `host.docker.internal`.
+
+```mermaid
+flowchart LR
+    subgraph Host["Equipo (Windows)"]
+        O[Ollama + GPU<br/>qwen3:4b-instruct]
+        subgraph Compose["docker compose"]
+            UI[ui · Streamlit<br/>localhost:8501]
+            APP[app · línea de órdenes,<br/>ingesta, evaluación]
+            DB[(db · Postgres 18 + pgvector<br/>volumen pgdata)]
+            PGA[pgadmin · opcional<br/>localhost:5050]
+        end
+    end
+    UI --> DB
+    APP --> DB
+    PGA --> DB
+    UI -->|host.docker.internal| O
+    APP -->|host.docker.internal| O
+```
 
 ---
 
@@ -196,6 +216,33 @@ En resumen: las mismas respuestas salvo ruido, unas 100 líneas de código propi
 
 **Decisión (ADR-009):** la línea principal sigue en Python llano y el port queda como extra opcional. LangChain no mejoró los resultados, y las piezas que hacen funcionar este proyecto hubo que escribirlas a mano de todos modos. Lo elegiría cuando un equipo ya lo usa, o cuando necesito muchas integraciones (cargadores, almacenes vectoriales, modelos) rápido y puedo permitirme revisar sus valores por defecto.
 
+### Fase 3 · Docker y Postgres + pgvector
+
+> **La idea.** Hasta ahora el RAG funcionaba por lo que había instalado en mi portátil: un entorno de conda, unas versiones exactas de las librerías, un modelo en una caché, una carpeta con el índice y Ollama en `localhost`. Un contenedor empaqueta el entorno junto con el código, y así lo mismo funciona en cualquier máquina con Docker. Después, el almacén vectorial pasa de una carpeta de Chroma embebido a un servidor de base de datos en un segundo contenedor.
+
+**Qué se construyó:**
+
+- **Una imagen reproducible.** `requirements.lock` fija los 121 paquetes en las versiones exactas con las que se midió la baseline, resueltas para Linux dentro de un contenedor `python:3.12-slim` (`torch` para CPU, sin CUDA). El `Dockerfile` ordena las capas de lo que menos cambia a lo que más (dependencias → el modelo e5, dentro de la imagen y sin conexión → el código), así que tocar un fichero del código se reconstruye en segundos. La app corre con un usuario sin privilegios, y el `.dockerignore` es una lista blanca: ni el `.env`, ni el PDF, ni el índice pueden colarse en la imagen.
+- **Configuración desde el entorno.** La URL del LLM sale de `LLM_BASE_URL`: `localhost` en el portátil y `host.docker.internal` dentro de un contenedor, donde `localhost` sería el propio contenedor.
+- **Tres servicios en `docker-compose.yml`.** `ui` (la demo de Streamlit), `app` (línea de órdenes, ingesta y evaluación) y `db` (Postgres 18 + pgvector), más un visor `pgadmin` opcional. La contraseña vive en `.env`, fuera del repositorio. Un healthcheck hace que la app espere a que Postgres acepte conexiones de verdad. Los datos viven en un volumen con nombre que sobrevive a `docker compose down`.
+- **La migración a pgvector.** Una tabla por modelo de embeddings, `embedding vector(768)` (Postgres rechaza cualquier otra dimensión, así que no se pueden mezclar modelos), y los metadatos como columnas de verdad, listos para los filtros en SQL de la Fase 5. Los vectores se copiaron de Chroma, sin recalcularlos, para que solo cambiara el almacén. **La búsqueda es exacta**, sin índice HNSW: con 417 filas, recorrerlas todas tarda milisegundos.
+
+**El resultado, con números** (9 de diciembre de 2026, el mismo día y el mismo índice):
+
+| | Chroma (HNSW, aproximada) | Postgres + pgvector (exacta), en Docker |
+| --- | --- | --- |
+| Listas de resultados idénticas hasta k = 10 | — | 42 de 42 |
+| Recuperación: hit@5 · MRR | 0,89 · 0,72 | 0,89 · 0,72 |
+| Generación: correctas · completas | — | 0,79 · 0,76 (baseline v0: 0,76 · 0,74) |
+
+**Qué aprendí:**
+
+- **`localhost` depende de dónde estés.** Dentro de un contenedor es el propio contenedor. La app llega a Postgres como `db` (el nombre del servicio en la red de compose), a Ollama como `host.docker.internal`, y un cliente SQL de escritorio llega al mismo Postgres como `localhost:5432`. Casi todos los errores de Docker de esta fase fueron este, con distintas caras.
+- **La búsqueda exacta hizo estable la métrica.** Frente a la baseline, la única pregunta que cambia es q07: la definición de «met», de una línea, que la búsqueda aproximada encontraba unos días y otros no (ver la Fase 2B). Con búsqueda exacta ya no puede desaparecer. El número más alto no es un sistema mejor: es un número que ya no depende del día.
+- **Los valores por defecto siguen siendo la trampa.** Desde Postgres 18, el volumen de datos se monta en `/var/lib/postgresql`, no en el `/var/lib/postgresql/data` que enseñan casi todos los tutoriales. Y el usuario de la base solo se crea la primera vez, con el volumen vacío: cambiarlo después en el `.env` no cambia nada.
+
+**Decisión (ADR-010):** Postgres + pgvector con búsqueda exacta; Chroma queda como alternativa (`VECTOR_STORE=chroma`) y como referencia de `pgstore check`. Con 417 chunks no *hace falta* ninguna base vectorial. Postgres está para los filtros en SQL, la búsqueda de texto completo (Fase 5) y un servidor compartido por la app, la interfaz y la API (Fase 4).
+
 ---
 
 ## Resultados de la evaluación
@@ -206,6 +253,7 @@ Línea base v0, medida el 16-17 de noviembre de 2026 con `eval/run_eval.py` sobr
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Python llano (v0) | 0,86 | 0,85 | 0,70 | 0,76 | 0,74 | 0,90 (0,83 según etiquetas de referencia) | 0 / 6 |
 | Port a LangChain (2B) | 0,86 | 0,85 | 0,70 | 0,79 | 0,76 | sin juzgar | 0 / 6 |
+| Docker + pgvector, búsqueda exacta (3) | 0,89 | 0,88 | 0,72 | 0,79 | 0,76 | sin juzgar | 0 / 6 |
 
 - **Correctas / completas** se corrigen por código; *completa* exige además citar todas las unidades esperadas.
 - **Fieles** es el porcentaje del juez sobre las 30 respuestas que afirman algo.
@@ -213,7 +261,9 @@ Línea base v0, medida el 16-17 de noviembre de 2026 con `eval/run_eval.py` sobr
 - **Punto más débil: las prohibiciones** (1 de 4 correctas), por la brecha de vocabulario entre el usuario y el reglamento. hit@10 es igual a hit@5, así que subir k no ayuda. Cuando falta el fragmento correcto, el modelo no dice «No consta»: contesta «Sí, puede» (q28-q30), el tipo de error más peligroso.
 - La fila de LangChain se midió el 1 y el 2 de diciembre de 2026, con una ejecución de recuperación en Python llano del mismo día para comparar: la recuperación es idéntica (41 de 42 listas, mismas puntuaciones). Su +0,02 en respuestas correctas viene de una sola pregunta (q07), cuyo trozo la búsqueda aproximada HNSW encontró ese día por casualidad: ruido, no el framework.
 
-Para reproducir: `python eval/run_eval.py --pipeline pure` (recuperación) y `python eval/run_eval.py --pipeline pure --stage generation` (necesita Ollama). Los resultados fechados se guardan en `eval/results/`.
+- La fila de Docker se midió el 9 de diciembre de 2026. Una ejecución con Chroma el mismo día devolvió las mismas 42 listas. Frente a la baseline solo cambia q07: la búsqueda exacta siempre encuentra la definición que la aproximada a veces perdía.
+
+Para reproducir: `docker compose run --rm app python eval/run_eval.py --pipeline pure` (recuperación), y con `--stage generation` el RAG completo (necesita Ollama). Sin Docker, las mismas órdenes empiezan por `python eval/run_eval.py`. Los resultados fechados se guardan en `eval/results/` (el reloj del contenedor va en UTC, y se nota en los nombres de los ficheros).
 
 ---
 
@@ -232,27 +282,56 @@ Cada una está en [`docs/decisions.es.md`](docs/decisions.es.md) con su contexto
 | 007 | `qwen3:4b-instruct`, citas solo por etiqueta | El modelo no puede inventarse un número de artículo; «No consta» cuando el contexto no tiene la respuesta. |
 | 008 | Golden set por unidad, nota por código, juez LLM solo como alarma | Un juez de 4B dejó pasar 2 de 5 respuestas infieles, entre ellas «Sí, puedes instalar una caldera de carbón». |
 | 009 | La línea principal sigue en Python llano; el port a LangChain queda como extra opcional | Mismos resultados dentro del ruido; todo lo propio de este proyecto (citas, búsqueda por id, «No consta») hubo que escribirlo a mano igualmente. |
+| 010 | Postgres + pgvector con búsqueda exacta; Chroma como alternativa | Un segundo servicio de verdad, SQL sobre los metadatos para la Fase 5 y una búsqueda determinista: 42/42 listas iguales a la búsqueda exacta con NumPy. |
 
-Lo siguiente: Postgres + pgvector en lugar de Chroma (Fase 3: un contenedor, SQL y filtrado por metadatos gratis), búsqueda híbrida para códigos y números de artículo (Fase 5) y un grafo de conocimiento para las relaciones «modifica / referencia» que la búsqueda vectorial no ve (Fase 6).
+Lo siguiente: una API con FastAPI y Pydantic, con la interfaz encima (Fase 4), búsqueda híbrida para códigos y números de artículo (Fase 5) y un grafo de conocimiento para las relaciones «modifica / referencia» que la búsqueda vectorial no ve (Fase 6).
 
 ---
 
 ## Cómo se ejecuta
 
-_Objetivo a partir de la Fase 3: un solo `docker compose up`._
+### Con Docker (recomendado)
 
-Hace falta Git y Miniconda (o cualquier Python 3.12), y [Ollama](https://ollama.com) con el generador: `ollama pull qwen3:4b-instruct`.
+Hace falta [Docker Desktop](https://www.docker.com/products/docker-desktop/) (con el backend WSL2 en Windows) y [Ollama](https://ollama.com) en el equipo con el generador: `ollama pull qwen3:4b-instruct`. Ollama se queda fuera de Docker para usar la GPU.
+
+```bash
+cp .env.example .env    # Windows: copy .env.example .env  — y pon una contraseña en POSTGRES_PASSWORD
+docker compose build
+```
+
+Una vez: descarga el RITE consolidado del BOE (`BOE-A-2007-15820`) en `data/raw/` (no está en este repositorio), construye el índice y cárgalo en Postgres:
+
+```bash
+docker compose run --rm app python -m rag_normainst.ingest.extract data/raw/BOE-A-2007-15820-consolidado.pdf
+docker compose run --rm app python -m rag_normainst.ingest.chunk data/interim/BOE-A-2007-15820-consolidado.lines.jsonl
+docker compose run --rm app python -m rag_normainst.store data/processed/BOE-A-2007-15820-consolidado.chunks.jsonl
+docker compose run --rm app python -m rag_normainst.pgstore migrate
+```
+
+Después, cada vez:
+
+```bash
+docker compose up         # Postgres + la interfaz de Streamlit en http://localhost:8501
+```
+
+Otras órdenes:
+
+| Qué | Orden |
+| --- | --- |
+| Preguntar por línea de órdenes | `docker compose run --rm app python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"` |
+| Comprobar Postgres frente a NumPy | `docker compose run --rm app python -m rag_normainst.pgstore check` |
+| Evaluación | `docker compose run --rm app python eval/run_eval.py --pipeline pure` |
+| Visor de la base (pgAdmin) | `docker compose up -d pgadmin` → http://localhost:5050 |
+| Pararlo todo | `docker compose down` (`down -v` borra también el volumen de la base) |
+
+### Sin Docker
+
+Hace falta Git y Miniconda (o cualquier Python 3.12), y Ollama como arriba. Fuera de Docker el almacén por defecto es Chroma (`VECTOR_STORE=chroma`).
 
 ```bash
 conda create -n rag-normainst python=3.12
 conda activate rag-normainst
 python -m pip install -e ".[dev]"
-cp .env.example .env    # Windows: copy .env.example .env
-```
-
-Descarga el RITE consolidado del BOE (`BOE-A-2007-15820`) en `data/raw/` (no está en este repositorio), construye el índice y pregunta:
-
-```bash
 python -m rag_normainst.ingest.extract data/raw/BOE-A-2007-15820-consolidado.pdf
 python -m rag_normainst.ingest.chunk data/interim/BOE-A-2007-15820-consolidado.lines.jsonl
 python -m rag_normainst.store data/processed/BOE-A-2007-15820-consolidado.chunks.jsonl
@@ -274,7 +353,7 @@ streamlit run demo/app.py      # se abre en http://localhost:8501
 
 Streamlit y no Gradio porque Gradio depende de `huggingface_hub` y podría cambiar la versión de la que depende el modelo de embeddings. Es un extra opcional; la API y la interfaz de verdad llegan en la Fase 4.
 
-Pruebas: `python -m pytest` (unas 70: extracción, chunking, almacén, recuperación, generación con un LLM falso, métricas, juez y port a LangChain).
+Pruebas: `python -m pytest` (79: extracción, chunking, almacén, recuperación, generación con un LLM falso, métricas, juez, port a LangChain y almacén en pgvector).
 
 ---
 
@@ -286,7 +365,8 @@ src/rag_normainst/
   ingest/chunk.py        líneas -> chunks según la estructura
   embeddings.py          modelo de embeddings, prefijos y ventana en un solo sitio
   store.py               índice en Chroma
-  retrieve.py            búsqueda por id + top-k por similitud
+  pgstore.py             Postgres + pgvector: migración, búsqueda exacta, comprobación
+  retrieve.py            búsqueda por id + top-k por similitud; VECTOR_STORE elige el almacén
   generate.py            prompt, etiquetas -> citas, «No consta»
   pipeline.py            RAG.answer(pregunta)
   metrics.py             hit@k, recall@k, MRR, corrección por código
@@ -301,9 +381,13 @@ demo/
   app.py                 demo de chat con Streamlit (extra opcional [demo])
 docs/
   plan.md                fases y tareas
-  decisions.es.md        registro de decisiones (ADR-001…009)
+  decisions.es.md        registro de decisiones (ADR-001…010)
   dashboard/index.html   cuadro de progreso
 tests/
+Dockerfile               la imagen de la aplicación
+docker-compose.yml       servicios: app, ui, db (+ pgadmin opcional)
+requirements.lock        versiones exactas para la imagen (pip-compile)
+.env.example             plantilla de configuración y secretos (el .env nunca se sube)
 ```
 
 ---

@@ -7,21 +7,37 @@
 #
 # Uso:
 #   docker compose build
-#   docker compose up ui              -> abre http://localhost:8501
-#   docker compose up -d db           -> Postgres en segundo plano
+#   docker compose run --rm app python -m rag_normainst.pgstore migrate   (una vez: Chroma -> Postgres)
+#   docker compose up                 -> db + ui; abre http://localhost:8501
 #   docker compose run --rm app python -m rag_normainst.pipeline "pregunta"
+#   docker compose up -d pgadmin      -> visor de la base en http://localhost:5050 (opcional)
+
+# Bloque reutilizable (los campos "x-" los ignora compose; &rag-env le pone nombre
+# y "<<: *rag-env" lo pega más abajo). Así la configuración común se escribe una vez.
+x-rag-env: &rag-env
+  # Ollama corre en Windows (fuera de Docker, para usar la GPU):
+  # desde el contenedor, "localhost" sería el propio contenedor.
+  LLM_BASE_URL: http://host.docker.internal:11434/v1
+  # Almacén vectorial: "pgvector" (Postgres) o "chroma" (la carpeta chroma/).
+  VECTOR_STORE: pgvector
+  # Variables estándar de libpq: psycopg las lee solo, el código no lleva contraseñas.
+  # "db" es el nombre del servicio: el DNS de la red de compose lo traduce a su IP.
+  PGHOST: db
+  PGUSER: ${POSTGRES_USER:-rag}
+  PGPASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en el .env (copia .env.example)}
+  PGDATABASE: ${POSTGRES_DB:-rag}
 
 services:
   app:
     # Construye la imagen con el Dockerfile de esta carpeta y la llama así.
     build: .
     image: rag-normainst:dev
+    environment: *rag-env
 
-    # Variables de entorno dentro del contenedor.
-    # Ollama corre en Windows (fuera de Docker, para usar la GPU):
-    # desde el contenedor, "localhost" sería el propio contenedor.
-    environment:
-      LLM_BASE_URL: http://host.docker.internal:11434/v1
+    # Perfil "cli": es una herramienta de línea de órdenes, no un servidor. Así
+    # "docker compose up" solo arranca db y ui; "docker compose run app ..." sigue
+    # funcionando, porque nombrar el servicio lo activa.
+    profiles: ["cli"]
 
     # Docker Desktop (Windows y Mac) ya define host.docker.internal.
     # En Linux no existe por defecto: esta línea lo crea apuntando al anfitrión,
@@ -29,14 +45,24 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-    # Bind mount: el índice de Chroma de esta carpeta aparece en /app/chroma,
-    # donde lo busca el código (Path("chroma") relativo a WORKDIR /app).
-    # La ruta ./ es relativa a este fichero: funciona igual en cmd y en PowerShell.
+    # No arranca hasta que Postgres responde (healthcheck), no solo hasta que "existe".
+    depends_on:
+      db:
+        condition: service_healthy
+
+    # Bind mounts (rutas relativas a este fichero: igual en cmd y en PowerShell):
+    #   chroma/  índice de Chroma: lo crea store.py, es el origen de la migración y la
+    #            referencia de "pgstore check".
+    #   eval/    golden set y resultados de la evaluación (run_eval escribe en eval/results).
+    #   data/    el PDF (data/raw) y lo que genera la ingesta (data/interim, data/processed):
+    #            así la ingesta completa también se puede ejecutar dentro de Docker.
     volumes:
       - ./chroma:/app/chroma
+      - ./eval:/app/eval
+      - ./data:/app/data
 
   ui:
-    # La misma imagen que "app": la demo importa el RAG directamente (modelo e5 e índice).
+    # La misma imagen que "app": la demo importa el RAG directamente (modelo e5 y almacén).
     # En la Fase 4 pasará a llamar a la API y podrá ir en una imagen ligera, sin torch.
     image: rag-normainst:dev
     build: .
@@ -60,12 +86,13 @@ services:
     ports:
       - "8501:8501"
 
-    environment:
-      LLM_BASE_URL: http://host.docker.internal:11434/v1
+    environment: *rag-env
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    volumes:
-      - ./chroma:/app/chroma
+    depends_on:
+      db:
+        condition: service_healthy
+    # Sin montajes: con VECTOR_STORE=pgvector los vectores los sirve "db" por la red.
 
   db:
     # Postgres 18 con la extensión pgvector ya compilada (imagen del autor de pgvector).
@@ -85,7 +112,6 @@ services:
     # Volumen CON NOMBRE (no una carpeta de F:): vive en el disco virtual de la VM de WSL2.
     # Más rápido que un bind mount desde Windows y sin problemas de permisos.
     # OJO: desde Postgres 18 se monta en /var/lib/postgresql (antes era .../data).
-    # Con la ruta antigua, los datos irían a un volumen anónimo y se perderían.
     volumes:
       - pgdata:/var/lib/postgresql
 
@@ -104,7 +130,60 @@ services:
       timeout: 3s
       retries: 10
 
+  pgadmin:
+    # Visor web de Postgres (opcional). Herramienta de desarrollo, no parte del sistema.
+    image: dpage/pgadmin4:9
+
+    # PERFIL: con "profiles", el servicio NO arranca con un "docker compose up" normal,
+    # solo si se pide: "docker compose up -d pgadmin" o "docker compose --profile tools up".
+    profiles: ["tools"]
+
+    # Usuario de la web de pgAdmin (no es el de Postgres). Valores por defecto para
+    # desarrollo local; ponlos en tu .env. El puerto solo se abre en 127.0.0.1.
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
+      # Sin la "contraseña maestra" extra de pgAdmin (desarrollo local).
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+
+    # El servidor "db" ya registrado al arrancar por PRIMERA vez (ver "configs" al final).
+    configs:
+      - source: pgadmin-servers
+        target: /pgadmin4/servers.json
+
+    # pgAdmin escucha en el 80 DENTRO del contenedor; en tu PC, http://localhost:5050.
+    ports:
+      - "127.0.0.1:5050:80"
+
+    # Guarda los servidores registrados y las preferencias entre reinicios.
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+    depends_on:
+      db:
+        condition: service_healthy
+
 # Volúmenes con nombre del proyecto. Sobreviven a "docker compose down";
 # solo se borran con "docker compose down -v".
 volumes:
   pgdata:
+  pgadmin-data:
+
+# Ficheros de configuración generados por compose. "content" admite ${VAR} del .env,
+# así el usuario de Postgres no se escribe a mano. pgAdmin importa este servers.json
+# solo la primera vez (con el volumen pgadmin-data vacío). La contraseña de Postgres
+# NO va aquí: se escribe una vez en pgAdmin y se guarda en su volumen.
+configs:
+  pgadmin-servers:
+    content: |
+      {
+        "Servers": {
+          "1": {
+            "Name": "RAG (db)",
+            "Group": "Servers",
+            "Host": "db",
+            "Port": 5432,
+            "MaintenanceDB": "${POSTGRES_DB:-rag}",
+            "Username": "${POSTGRES_USER:-rag}"
+          }
+        }
+      }

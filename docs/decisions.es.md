@@ -8,6 +8,34 @@ Una entrada por decisión: contexto, opciones consideradas, decisión y cómo sa
 
 ---
 
+## ADR-010 · Almacén vectorial: Postgres + pgvector con búsqueda exacta; Chroma queda como alternativa
+
+**Fecha:** 2026-12-09 · **Estado:** aceptada
+
+**Contexto.** En la Fase 3 el sistema pasa a contenedores. Las fases 1 a 2B usaron Chroma embebido (una carpeta `chroma/` con SQLite + HNSW). Con 417 chunks, el volumen no exige ninguna base vectorial: `search_numpy` sobre la matriz en memoria es exacto y casi instantáneo. En la 2B se vio además que la búsqueda aproximada HNSW de Chroma no es determinista de un día para otro.
+
+**Opciones.**
+- Seguir con Chroma embebido, montando la carpeta en el contenedor: lo más simple, pero los metadatos son limitados (sin nulos ni listas, filtros básicos) y el índice es un fichero que abre cada proceso.
+- NumPy en memoria: suficiente para este volumen, pero no es un almacén (sin persistencia propia, sin consultas, sin acceso concurrente).
+- Postgres + pgvector en un segundo contenedor: SQL completo sobre los metadatos, texto completo para la búsqueda híbrida (Fase 5), transacciones, y un servidor que comparten la app, la interfaz y la API.
+- Una base vectorial especializada (Qdrant, Milvus, Weaviate): pensadas para decenas de millones de vectores; aquí añadirían una tecnología más sin necesidad.
+
+**Decisión.** Postgres 18 + pgvector 0.8.7 (`pgvector/pgvector:0.8.7-pg18`) en el servicio `db` del compose, con los datos en el volumen con nombre `pgdata`.
+- Una tabla por modelo (`chunks_e5_base`) con `embedding vector(768)`: Postgres rechaza vectores de otra dimensión, así que no se pueden mezclar modelos por error.
+- Los metadatos son columnas (`doc`, `part`, `unit`, `page_start`, `refs text[]`…), no un JSON, para filtrar con SQL normal.
+- **Búsqueda exacta, sin índice HNSW:** `ORDER BY embedding <=> q LIMIT k` recorre las 417 filas en milisegundos y es determinista.
+- La migración copia los vectores de Chroma sin recalcularlos, de modo que solo cambia el almacén.
+- `PgRetriever` tiene la misma interfaz que el `Retriever` de Chroma; `VECTOR_STORE` elige uno u otro. Chroma sigue siendo el valor por defecto fuera de Docker y la referencia de `pgstore check`.
+- Conexión por las variables estándar de libpq (`PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`): el código no contiene contraseñas y no hay URL que se rompa con caracteres especiales.
+
+**Resultado.** `pgstore check`: las 42 preguntas del golden set devuelven la misma lista que la búsqueda exacta con NumPy sobre Chroma; diferencia máxima de puntuación 2,1·10⁻⁷ (paso de float64 a float32).
+
+**Cuándo no.** Para unos cientos o miles de vectores consultados por un solo proceso, NumPy o Chroma embebido bastan y ahorran un servidor. Con decenas de millones de vectores y mucho tráfico, una base especializada o un servicio gestionado. Postgres compensa cuando ya existe en la organización, cuando la búsqueda se combina con filtros y uniones en SQL, o cuando varios servicios comparten los datos.
+
+**Cómo sabremos si era un error.** Si la búsqueda exacta deja de tardar milisegundos (a partir de unas decenas de miles de filas habrá que medir), se añade un índice HNSW y se vuelve a medir el recall contra la búsqueda exacta. Si las fases 5 y 6 no llegan a usar SQL (filtros, texto completo, relaciones), el servidor habrá sido un coste sin beneficio y Chroma habría bastado.
+
+---
+
 ## ADR-009 · Port a LangChain: queda como extra opcional; la línea principal sigue en Python llano
 
 **Fecha:** 2026-12-02 · **Estado:** aceptada

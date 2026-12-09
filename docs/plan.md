@@ -4,7 +4,7 @@
 
 ## Estado actual (noviembre de 2026)
 
-**Fase actual:** **Fase 3 (Docker)**. La **Fase 2B está cerrada**: port a LangChain con los mismos resultados dentro del ruido; ADR-009 (la línea principal sigue en Python llano). Fase 2 (`e409e93`): golden set, evaluación, juez calibrado (ADR-008) y baseline v0. Fase 1: `c30e6b6`, `d07eb06`, `af06419`, `ae8cb8e`, `50f8941` (ADR-004 a 007).
+**Fase actual:** **Fase 4 (API e interfaz)**. La **Fase 3 está cerrada**: todo el sistema en Docker (`docker compose up`: interfaz de Streamlit + Postgres con pgvector), lockfile, Ollama en el host por `host.docker.internal`, migración a pgvector con búsqueda exacta (ADR-010) y la evaluación igual que antes de migrar (42/42 listas; generación 0,79/0,76). Fase 2B: port a LangChain, ADR-009. Fase 2 (`e409e93`): golden set, evaluación, juez calibrado (ADR-008) y baseline v0. Fase 1: `c30e6b6`, `d07eb06`, `af06419`, `ae8cb8e`, `50f8941` (ADR-004 a 007).
 
 **Siguiente tarea:** la primera casilla sin marcar de la Fase 3, en [Tareas por fase](#tareas-por-fase).
 
@@ -18,13 +18,13 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 | F1 · RAG mínimo en Python puro | ✅ | 31 / 31 | 14 / 14 h |
 | F2 · Evaluación | ✅ | 10 / 10 | 8 / 8 h |
 | F2B · Port a LangChain | ✅ | 6 / 6 | 6 / 6 h |
-| F3 · Docker | 🔄 | 6 / 11 | 7 / 12 h |
+| F3 · Docker | ✅ | 11 / 11 | 12 / 12 h |
 | F4 · API e interfaz | ⬜ | 0 / 8 | 0 / 8 h |
 | F5 · Búsqueda híbrida y re-ranking | ⬜ | 0 / 6 | 0 / 10 h |
 | F6 · Grafo de conocimiento | ⬜ | 0 / 8 | 0 / 20 h |
 | F7 · Function calling y agentes | ⬜ | 0 / 7 | 0 / 12 h |
 | F8 · Airflow (opcional) | ⬜ | 0 / 6 | 0 / 20 h |
-| **Total** | | **62 / 102** | **37 / 112 h** |
+| **Total** | | **67 / 102** | **42 / 112 h** |
 
 **Cómo se trabaja en local (para no repetir errores ya cometidos):**
 
@@ -241,19 +241,19 @@ Se marcan con `[x]` al terminarlas, y se actualiza la tabla de [Progreso](#progr
 - [x] Tabla Python puro vs LangChain en el README (métricas, líneas de código, dependencias). *238 frente a 138 líneas propias (+ ~35 reutilizadas); 3 dependencias directas, 15 paquetes.* · *1 h*
 - [x] Cuándo SÍ y cuándo NO usar el framework, por escrito en `decisions.md`. *ADR-009: la línea principal sigue en Python llano; el port queda como extra opcional.* · *0,75 h*
 
-### F3 · Docker 🔄
+### F3 · Docker ✅
 
 - [x] Conceptos: imagen frente a contenedor, capas y caché, volúmenes, redes, puertos, variables de entorno. *Incluye el backend WSL2 de Docker Desktop y la prueba con hello-world (imagen frente a contenedor, `--rm`).* · *2 h*
 - [x] Lockfile con versiones exactas (ADR-003). *`requirements.lock` (108 paquetes) generado con `pip-compile` dentro de un contenedor `python:3.12-slim`, con el `pip freeze` de Windows como constraints: mismas versiones que la baseline, `torch==2.15.0+cpu`, sin paquetes de NVIDIA. Solo cambia `uvloop` (exclusivo de Linux). Para actualizar: `pip-compile --upgrade-package <paquete>`, que respeta el resto de versiones del lock.* · *0,5 h*
 - [x] `Dockerfile` de la aplicación (dependencias antes que código, sin CUDA si no hace falta). *`python:3.12-slim` fijada por digest; capas: dependencias del lock → modelo e5 dentro de la imagen (`HF_HUB_OFFLINE=1`) → `src/` (con `PYTHONPATH`, sin `pip install .`); usuario `app` sin privilegios; `.dockerignore` con lista blanca. Comprobado: la misma pregunta con `retrieve --compare` da los mismos 5 chunks y puntuaciones dentro y fuera de Docker, con Chroma montado desde `chroma/`.* · *2 h*
 - [x] Contenedor de Postgres con pgvector. *Servicio `db` con `pgvector/pgvector:0.8.7-pg18`; credenciales en `.env` (fuera del repo, compose se para si falta la contraseña); puerto solo en `127.0.0.1`; healthcheck con `pg_isready`. Comprobado: extensión `vector` 0.8.7 y la app resuelve `db` por DNS dentro de la red de compose.* · *1 h*
-- [ ] Migrar el almacén de Chroma a pgvector. · *2 h*
+- [x] Migrar el almacén de Chroma a pgvector. *`pgstore.py`: tabla `chunks_e5_base` con `vector(768)` y metadatos como columnas; migración de los vectores de Chroma sin recalcularlos, en una transacción e idempotente; `PgRetriever` con búsqueda exacta (`<=>`, sin HNSW) y la misma interfaz; `VECTOR_STORE` elige el almacén. `pgstore check`: 42/42 listas iguales a NumPy sobre Chroma, diferencia máxima 2,1·10⁻⁷. ADR-010.* · *2 h*
 - [x] Volumen para que el índice sobreviva a reinicios. *Volumen con nombre `pgdata` montado en `/var/lib/postgresql` (la ruta cambió en Postgres 18). Comprobado con una tabla de prueba: sobrevive a `docker compose down` y `up`. Se volverá a comprobar con el índice tras la migración.* · *0,5 h*
 - [x] Conexión con Ollama en el host (`host.docker.internal`). *`generate.py` lee `LLM_BASE_URL` y `LLM_API_KEY` del entorno (por defecto, el Ollama local; una variable vacía cuenta como ausente), con 3 pruebas nuevas. Primera respuesta completa desde el contenedor: cita la IT 1.1.4.3.2 (30 °C), mismos 5 chunks.* · *1 h*
-- [ ] `docker-compose.yml` con los servicios. *En curso: servicios `app` (línea de órdenes, `docker compose run`) y `ui` (la demo de Streamlit en http://localhost:8501, `docker compose up ui`), con la misma imagen; el lock incluye ya el extra `[demo]` con las versiones de Windows. Falta el servicio de Postgres.* · *1,5 h*
-- [ ] Comprobar que la evaluación da lo mismo que antes de migrar. · *0,75 h*
-- [ ] README: `docker compose up` como única orden. · *0,5 h*
-- [ ] Commit de la Fase 3. · *0,25 h*
+- [x] `docker-compose.yml` con los servicios. *`app` (línea de órdenes, `docker compose run`), `ui` (demo de Streamlit en http://localhost:8501) y `db` (Postgres + pgvector); configuración común en un bloque `x-rag-env`; `depends_on` con `service_healthy`; `VECTOR_STORE=pgvector`. Comprobado: la interfaz responde igual sobre Postgres (mismas similitudes, 30 °C, IT 1.1.4.3.2) sin montar `chroma/`; 79 pruebas.* · *1,5 h*
+- [x] Comprobar que la evaluación da lo mismo que antes de migrar. *9/12, el mismo día: recuperación con Chroma (HNSW, conda en Windows) y con pgvector (exacta, Docker): 42/42 listas idénticas hasta k = 10; hit@5 0,889 y MRR 0,723 en los dos. Frente al 1/12 solo cambia q07 (la definición de «met», que HNSW perdía): con búsqueda exacta ya no puede desaparecer. Generación en Docker sobre pgvector: correctas 0,79 y completas 0,76 (33 y 32 de 42); frente a la baseline v0 (0,76/0,74) la única diferencia es q07; 32/42 respuestas idénticas palabra por palabra. Nota: el reloj del contenedor va en UTC (nombres de los ficheros de resultados).* · *0,75 h*
+- [x] README: `docker compose up` como única orden. *README y README.es: estado, diagrama de contenedores, sección «Fase 3 · Docker y Postgres + pgvector», fila de resultados, ADR-010 en la tabla, «Cómo se ejecuta» con Docker como camino principal (ingesta dentro de Docker incluida) y sin Docker como alternativa, estructura del repositorio. En el compose, `app` pasa al perfil `cli` (`up` arranca solo db y ui) y monta `data/` entero.* · *0,5 h*
+- [x] Commit de la Fase 3. *Comprobación final como si se clonara el repo: ingesta completa dentro de Docker desde el PDF (417 chunks, embeddings recalculados en Linux), migración, `pgstore check` 42/42 y evaluación con las mismas 42 listas; `docker compose up` arranca solo db y ui.* · *0,25 h*
 
 ### F4 · API e interfaz ⬜
 

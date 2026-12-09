@@ -10,7 +10,7 @@ The current corpus is the **RITE** (Regulation on Thermal Installations in Build
 
 🎬 **Video walkthrough** (in Spanish; summaries generated with NotebookLM from the project documentation): [1 · Anatomía de un RAG](https://youtu.be/34I0Dvcxy8s) · [2 · Auditar un RAG paso a paso](https://youtu.be/9KM8fFUDQXw)
 
-> **Status (December 2026):** Phases 0, 1 and 2 are finished: a minimal RAG in plain Python works end to end and has a measured baseline. Phase 2B (porting it to LangChain) is finished: same answers within noise, no gain in code size, 15 more packages. Detailed task list: [`docs/plan.md`](docs/plan.md) · Decision log: [`docs/decisions.md`](docs/decisions.md).
+> **Status (December 2026):** Phases 0, 1 and 2 are finished: a minimal RAG in plain Python works end to end and has a measured baseline. Phase 2B (porting it to LangChain) is finished: same answers within noise, no gain in code size, 15 more packages. Phase 3 (Docker) is finished: `docker compose up` starts the whole system (Streamlit UI + Postgres with pgvector), with the same evaluation results and a metric that no longer changes from one day to the next. Detailed task list: [`docs/plan.md`](docs/plan.md) · Decision log: [`docs/decisions.md`](docs/decisions.md).
 
 ```
 > python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"
@@ -78,7 +78,7 @@ flowchart LR
         A[RITE PDF<br/>BOE, consolidated] --> B[extract.py<br/>lines + layout signals]
         B --> C[chunk.py<br/>one chunk per article / IT / definition]
         C --> D[embeddings.py<br/>multilingual-e5-base, CPU]
-        D --> E[(Chroma<br/>417 chunks)]
+        D --> E[(Postgres + pgvector<br/>417 chunks, exact search)]
     end
     subgraph Query["Query"]
         Q[Question] --> R[retrieve.py<br/>lookup by id if an article is named,<br/>else top-5 by cosine similarity]
@@ -94,6 +94,26 @@ flowchart LR
 ```
 
 Every pipeline sits behind the same interface, `answer(question) -> Answer` (text, citations, retrieved ids), so the evaluation script can compare the plain-Python and LangChain versions without knowing what is behind them.
+
+**Containers (Phase 3).** Everything except the LLM runs in Docker. Ollama stays on the host to use the GPU; the containers reach it at `host.docker.internal`.
+
+```mermaid
+flowchart LR
+    subgraph Host["Host (Windows)"]
+        O[Ollama + GPU<br/>qwen3:4b-instruct]
+        subgraph Compose["docker compose"]
+            UI[ui · Streamlit<br/>localhost:8501]
+            APP[app · CLI, ingestion,<br/>evaluation]
+            DB[(db · Postgres 18 + pgvector<br/>named volume pgdata)]
+            PGA[pgadmin · optional<br/>localhost:5050]
+        end
+    end
+    UI --> DB
+    APP --> DB
+    PGA --> DB
+    UI -->|host.docker.internal| O
+    APP -->|host.docker.internal| O
+```
 
 ---
 
@@ -194,6 +214,33 @@ In short: the same answers within noise, about 100 fewer lines of my own code, a
 
 **Decision (ADR-009):** the main line stays in plain Python, and the port stays as an optional extra. LangChain did not improve the results, and the pieces that make this project work had to be written by hand either way. I would choose it when a team already uses it, or when I need many integrations (loaders, vector stores, models) quickly and can afford to check its defaults.
 
+### Phase 3 · Docker and Postgres + pgvector
+
+> **The idea.** Until now the RAG worked because of what was installed on my laptop: a conda environment, exact library versions, a model in a cache, an index folder and Ollama on `localhost`. A container packs the environment together with the code, so the same thing runs on any machine with Docker. Then the vector store moves from an embedded Chroma folder to a real database server in a second container.
+
+**What was built:**
+
+- **A reproducible image.** `requirements.lock` pins all 121 packages to the exact versions the baseline was measured with, resolved for Linux inside a `python:3.12-slim` container (`torch` for CPU, no CUDA). The `Dockerfile` orders its layers from what changes least to what changes most (dependencies → the e5 model, baked in and used offline → the code), so editing a source file rebuilds in seconds. The app runs as a non-root user; `.dockerignore` is an allow-list, so `.env`, the PDF or the index can never slip into the image.
+- **Configuration from the environment.** The LLM URL comes from `LLM_BASE_URL`: `localhost` on the laptop, `host.docker.internal` inside a container, where `localhost` would be the container itself.
+- **Three services in `docker-compose.yml`.** `ui` (the Streamlit demo), `app` (command line, ingestion and evaluation) and `db` (Postgres 18 + pgvector), plus an optional `pgadmin` viewer. The password lives in `.env`, outside the repository. A healthcheck makes the app wait until Postgres actually accepts connections. The data live in a named volume that survives `docker compose down`.
+- **The migration to pgvector.** One table per embedding model, `embedding vector(768)` (Postgres rejects any other dimension, so models cannot be mixed), and the metadata as real columns ready for SQL filters in Phase 5. The vectors were copied from Chroma, not recomputed, so only the store changed. **Search is exact**, with no HNSW index: with 417 rows a full scan takes milliseconds.
+
+**The result, with numbers** (9 December 2026, same day, same index):
+
+| | Chroma (approximate HNSW) | Postgres + pgvector (exact), in Docker |
+| --- | --- | --- |
+| Result lists identical up to k = 10 | — | 42 of 42 |
+| Retrieval: hit@5 · MRR | 0.89 · 0.72 | 0.89 · 0.72 |
+| Generation: correct · complete | — | 0.79 · 0.76 (baseline v0: 0.76 · 0.74) |
+
+**What I learned:**
+
+- **`localhost` depends on where you stand.** Inside a container it is the container. The app reaches Postgres as `db` (the service name on the compose network), Ollama as `host.docker.internal`, and a desktop SQL client reaches the same Postgres as `localhost:5432`. Most Docker errors in this phase were this one in different shapes.
+- **Exact search made the metric stable.** Compared with the baseline, the only question that changed is q07, the one-line definition of «met» that approximate search found on some days and missed on others (see Phase 2B). With exact search it can no longer disappear: the higher number is not a better system, it is a number that no longer depends on the day.
+- **Defaults are still the trap.** Since Postgres 18 the data volume is mounted at `/var/lib/postgresql`, not at the `/var/lib/postgresql/data` that most tutorials show. And the database user is created only the first time the volume is empty: changing it in `.env` later changes nothing.
+
+**Decision (ADR-010):** Postgres + pgvector with exact search; Chroma stays as an alternative (`VECTOR_STORE=chroma`) and as the reference for `pgstore check`. With 417 chunks no vector database is *needed*; Postgres is there for SQL filters, full-text search (Phase 5) and a server shared by the app, the UI and the API (Phase 4).
+
 ---
 
 ## Evaluation results
@@ -204,6 +251,7 @@ Baseline v0, measured on 16-17 November 2026 with `eval/run_eval.py` on the 42-q
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Plain Python (v0) | 0.86 | 0.85 | 0.70 | 0.76 | 0.74 | 0.90 (0.83 by reference labels) | 0 / 6 |
 | LangChain port (2B) | 0.86 | 0.85 | 0.70 | 0.79 | 0.76 | not judged | 0 / 6 |
+| Docker + pgvector, exact search (3) | 0.89 | 0.88 | 0.72 | 0.79 | 0.76 | not judged | 0 / 6 |
 
 - **Correct / complete** are graded by code; *complete* also requires citing every expected unit.
 - **Faithful** is the judge's rate on the 30 answers that claim something.
@@ -211,7 +259,9 @@ Baseline v0, measured on 16-17 November 2026 with `eval/run_eval.py` on the 42-q
 - **Weakest point: prohibitions** (1 of 4 correct), because of the vocabulary gap between users and the regulation. hit@10 equals hit@5, so a larger k does not help. When the right fragment is missing, the model does not say «No consta»: it answers «Yes, you can» (q28-q30), the most dangerous kind of error.
 - The LangChain row was measured on 1-2 December 2026, with a plain-Python retrieval run on the same day for comparison: retrieval is identical (41 of 42 result lists, same scores). Its +0.02 in correct answers comes from one question (q07) whose fragment the approximate HNSW search happened to find that day: noise, not the framework.
 
-Reproduce: `python eval/run_eval.py --pipeline pure` (retrieval) and `python eval/run_eval.py --pipeline pure --stage generation` (needs Ollama). Dated results are kept in `eval/results/`.
+- The Docker row was measured on 9 December 2026. A Chroma run on the same day returned the same 42 result lists. Compared with the baseline, only q07 changes: exact search always finds the definition that approximate search sometimes missed.
+
+Reproduce: `docker compose run --rm app python eval/run_eval.py --pipeline pure` (retrieval) and add `--stage generation` for the full RAG (needs Ollama). Without Docker, the same commands start with `python eval/run_eval.py`. Dated results are kept in `eval/results/` (the container clock is in UTC, which shows in the file names).
 
 ---
 
@@ -230,27 +280,56 @@ Each one is recorded in [`docs/decisions.md`](docs/decisions.md) ([Spanish](docs
 | 007 | `qwen3:4b-instruct`, citations by label only | The model cannot invent an article number; «No consta» when the context lacks the answer. |
 | 008 | Golden set by unit, grade by code, LLM judge only as an alarm | A 4B judge missed 2 of 5 unfaithful answers, including «Yes, you can install a coal boiler». |
 | 009 | Main line stays in plain Python; LangChain port kept as an optional extra | Same results within noise; every piece specific to this project (citations, lookup by id, «No consta») had to be written by hand anyway. |
+| 010 | Postgres + pgvector with exact search; Chroma as an alternative | A second real service, SQL over the metadata for Phase 5, and a deterministic search: 42/42 lists identical to the exact NumPy search. |
 
-Planned next: Postgres + pgvector instead of Chroma (Phase 3: a container, SQL, metadata filtering for free), hybrid search for codes and article numbers (Phase 5), and a knowledge graph for "modifies / references" relations that vector search cannot see (Phase 6).
+Planned next: an API with FastAPI and Pydantic, with the UI on top of it (Phase 4), hybrid search for codes and article numbers (Phase 5), and a knowledge graph for "modifies / references" relations that vector search cannot see (Phase 6).
 
 ---
 
 ## How to run
 
-_Target from Phase 3 onwards: a single `docker compose up`._
+### With Docker (recommended)
 
-Requires Git and Miniconda (or any Python 3.12), and [Ollama](https://ollama.com) with the generator: `ollama pull qwen3:4b-instruct`.
+Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/) (WSL2 backend on Windows) and [Ollama](https://ollama.com) on the host with the generator: `ollama pull qwen3:4b-instruct`. Ollama stays outside Docker to use the GPU.
+
+```bash
+cp .env.example .env    # Windows: copy .env.example .env  — then set POSTGRES_PASSWORD
+docker compose build
+```
+
+Once: download the consolidated RITE from the BOE (`BOE-A-2007-15820`) into `data/raw/` (it is not stored in this repository), then build the index and load it into Postgres:
+
+```bash
+docker compose run --rm app python -m rag_normainst.ingest.extract data/raw/BOE-A-2007-15820-consolidado.pdf
+docker compose run --rm app python -m rag_normainst.ingest.chunk data/interim/BOE-A-2007-15820-consolidado.lines.jsonl
+docker compose run --rm app python -m rag_normainst.store data/processed/BOE-A-2007-15820-consolidado.chunks.jsonl
+docker compose run --rm app python -m rag_normainst.pgstore migrate
+```
+
+Then, every time:
+
+```bash
+docker compose up         # Postgres + the Streamlit UI on http://localhost:8501
+```
+
+Other commands:
+
+| What | Command |
+| --- | --- |
+| Ask from the command line | `docker compose run --rm app python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"` |
+| Check Postgres against NumPy | `docker compose run --rm app python -m rag_normainst.pgstore check` |
+| Evaluation | `docker compose run --rm app python eval/run_eval.py --pipeline pure` |
+| Database viewer (pgAdmin) | `docker compose up -d pgadmin` → http://localhost:5050 |
+| Stop everything | `docker compose down` (`down -v` also deletes the database volume) |
+
+### Without Docker
+
+Requires Git and Miniconda (or any Python 3.12), and Ollama as above. Outside Docker the default store is Chroma (`VECTOR_STORE=chroma`).
 
 ```bash
 conda create -n rag-normainst python=3.12
 conda activate rag-normainst
 python -m pip install -e ".[dev]"
-cp .env.example .env    # Windows: copy .env.example .env
-```
-
-Download the consolidated RITE from the BOE (`BOE-A-2007-15820`) into `data/raw/` (it is not stored in this repository), then build the index and ask:
-
-```bash
 python -m rag_normainst.ingest.extract data/raw/BOE-A-2007-15820-consolidado.pdf
 python -m rag_normainst.ingest.chunk data/interim/BOE-A-2007-15820-consolidado.lines.jsonl
 python -m rag_normainst.store data/processed/BOE-A-2007-15820-consolidado.chunks.jsonl
@@ -272,7 +351,7 @@ streamlit run demo/app.py      # opens http://localhost:8501
 
 Streamlit and not Gradio because Gradio depends on `huggingface_hub` and could change the version the embedding model relies on. It is an optional extra; the API and interface proper come in Phase 4.
 
-Tests: `python -m pytest` (about 70 tests: extraction, chunking, store, retrieval, generation with a fake LLM, metrics, judge and the LangChain port).
+Tests: `python -m pytest` (79 tests: extraction, chunking, store, retrieval, generation with a fake LLM, metrics, judge, the LangChain port and the pgvector store).
 
 ---
 
@@ -284,7 +363,8 @@ src/rag_normainst/
   ingest/chunk.py        lines -> structure-aware chunks
   embeddings.py          embedding model, prefixes and window in one place
   store.py               Chroma index
-  retrieve.py            lookup by id + top-k similarity
+  pgstore.py             Postgres + pgvector: migration, exact search, check
+  retrieve.py            lookup by id + top-k similarity; VECTOR_STORE picks the store
   generate.py            prompt, labels -> citations, «No consta»
   pipeline.py            RAG.answer(question)
   metrics.py             hit@k, recall@k, MRR, grading by code
@@ -299,9 +379,13 @@ demo/
   app.py                 Streamlit chat demo (optional extra [demo])
 docs/
   plan.md                phases and tasks
-  decisions.md           decision log (ADR-001…009)
+  decisions.md           decision log (ADR-001…010)
   dashboard/index.html   progress dashboard
 tests/
+Dockerfile               the application image
+docker-compose.yml       services: app, ui, db (+ optional pgadmin)
+requirements.lock        exact versions for the image (pip-compile)
+.env.example             settings and secrets template (.env is never committed)
 ```
 
 ---
