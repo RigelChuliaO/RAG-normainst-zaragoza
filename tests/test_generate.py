@@ -13,8 +13,10 @@ import pytest
 from rag_normainst.generate import (
     NO_CONSTA,
     NUM_CTX,
+    OLLAMA_BASE_URL,
     build_messages,
     generate,
+    llm_base_url,
     parse_citations,
     strip_thinking,
 )
@@ -121,3 +123,21 @@ def test_pipeline_pone_primero_la_unidad_citada(tmp_path):
     assert a.retrieved_ids[0] == "RITE:IT-1.2.4.7.4"
     assert a.citations[0].unit == "IT 1.2.4.7.4"
     assert len(a.retrieved_ids) == 3
+
+
+# --- Fase 3: la URL del LLM sale de una variable de entorno ---
+
+def test_llm_base_url_por_defecto_es_ollama_local(monkeypatch):
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    assert llm_base_url() == OLLAMA_BASE_URL
+
+
+def test_llm_base_url_lee_la_variable(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "http://host.docker.internal:11434/v1")
+    assert llm_base_url() == "http://host.docker.internal:11434/v1"
+
+
+def test_llm_base_url_vacia_cae_al_valor_por_defecto(monkeypatch):
+    # "LLM_BASE_URL=" en un .env define la variable con el texto vacío.
+    monkeypatch.setenv("LLM_BASE_URL", "")
+    assert llm_base_url() == OLLAMA_BASE_URL

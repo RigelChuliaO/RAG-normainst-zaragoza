@@ -44,6 +44,12 @@ ENV HF_HUB_OFFLINE=1
 # ---- Capa 3: código (rápida, cambia a menudo) ----
 # Lo copia root (por defecto en COPY): el usuario app lo puede leer pero no modificar.
 COPY src/ ./src/
+# La demo de Streamlit (servicio "ui" del compose). También es código: va en la última capa.
+COPY demo/ ./demo/
+
+# Puerto de Streamlit. EXPOSE solo DOCUMENTA el puerto: quien lo abre hacia tu PC
+# es "ports" en el compose (o -p en docker run).
+EXPOSE 8501
 
 # ---- Orden por defecto ----
 # Sin argumentos muestra la ayuda. Para preguntar:

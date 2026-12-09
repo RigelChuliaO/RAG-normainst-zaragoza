@@ -1,0 +1,110 @@
+# docker-compose.yml: los servicios del sistema y cómo se configuran (Fase 3).
+# Servicios: "app" (línea de órdenes) y "ui" (demo de Streamlit), con la MISMA imagen,
+# y "db" (Postgres con pgvector), con una imagen oficial de terceros.
+#
+# Antes de nada: copia .env.example a .env y pon una contraseña en POSTGRES_PASSWORD.
+# Compose lee .env solo, y el .env nunca se sube al repo (está en .gitignore).
+#
+# Uso:
+#   docker compose build
+#   docker compose up ui              -> abre http://localhost:8501
+#   docker compose up -d db           -> Postgres en segundo plano
+#   docker compose run --rm app python -m rag_normainst.pipeline "pregunta"
+
+services:
+  app:
+    # Construye la imagen con el Dockerfile de esta carpeta y la llama así.
+    build: .
+    image: rag-normainst:dev
+
+    # Variables de entorno dentro del contenedor.
+    # Ollama corre en Windows (fuera de Docker, para usar la GPU):
+    # desde el contenedor, "localhost" sería el propio contenedor.
+    environment:
+      LLM_BASE_URL: http://host.docker.internal:11434/v1
+
+    # Docker Desktop (Windows y Mac) ya define host.docker.internal.
+    # En Linux no existe por defecto: esta línea lo crea apuntando al anfitrión,
+    # así el mismo fichero funciona en cualquier sistema.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # Bind mount: el índice de Chroma de esta carpeta aparece en /app/chroma,
+    # donde lo busca el código (Path("chroma") relativo a WORKDIR /app).
+    # La ruta ./ es relativa a este fichero: funciona igual en cmd y en PowerShell.
+    volumes:
+      - ./chroma:/app/chroma
+
+  ui:
+    # La misma imagen que "app": la demo importa el RAG directamente (modelo e5 e índice).
+    # En la Fase 4 pasará a llamar a la API y podrá ir en una imagen ligera, sin torch.
+    image: rag-normainst:dev
+    build: .
+
+    # La orden que sustituye al CMD del Dockerfile:
+    #   --server.address=0.0.0.0  escucha en todas las interfaces del contenedor. Con el
+    #                             valor por defecto solo aceptaría conexiones desde DENTRO
+    #                             del propio contenedor (otra vez la trampa de localhost).
+    #   --server.headless=true    no intenta abrir un navegador (no hay ninguno dentro).
+    #   --browser.gatherUsageStats=false  sin estadísticas de uso enviadas fuera.
+    command:
+      - streamlit
+      - run
+      - demo/app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+
+    # Publica el puerto: "puerto de tu PC:puerto del contenedor".
+    ports:
+      - "8501:8501"
+
+    environment:
+      LLM_BASE_URL: http://host.docker.internal:11434/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./chroma:/app/chroma
+
+  db:
+    # Postgres 18 con la extensión pgvector ya compilada (imagen del autor de pgvector).
+    # Versión fijada: pgvector 0.8.7 sobre Postgres 18.
+    image: pgvector/pgvector:0.8.7-pg18
+
+    # Las variables que lee la imagen oficial de Postgres al crear la base por PRIMERA vez.
+    # ${VAR} se sustituye con el valor del .env:
+    #   ${POSTGRES_USER:-rag}    si no está definida, usa "rag".
+    #   ${POSTGRES_PASSWORD:?..} si no está definida, compose se para con ese mensaje
+    #                            (mejor fallar que arrancar con una contraseña vacía).
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en el .env (copia .env.example)}
+      POSTGRES_DB: ${POSTGRES_DB:-rag}
+
+    # Volumen CON NOMBRE (no una carpeta de F:): vive en el disco virtual de la VM de WSL2.
+    # Más rápido que un bind mount desde Windows y sin problemas de permisos.
+    # OJO: desde Postgres 18 se monta en /var/lib/postgresql (antes era .../data).
+    # Con la ruta antigua, los datos irían a un volumen anónimo y se perderían.
+    volumes:
+      - pgdata:/var/lib/postgresql
+
+    # Publica el puerto SOLO en tu PC (127.0.0.1), para mirar la base con un cliente SQL.
+    # Sin "127.0.0.1:" quedaría abierto a cualquiera de tu red local.
+    # La app no lo necesita: dentro de la red de compose llega a "db:5432".
+    ports:
+      - "127.0.0.1:5432:5432"
+
+    # Healthcheck: "arrancado" no es lo mismo que "listo para aceptar conexiones".
+    # pg_isready lo comprueba cada 5 s; compose marca el servicio como "healthy".
+    # $$ escapa el $ para que la variable la lea el shell del contenedor, no compose.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+# Volúmenes con nombre del proyecto. Sobreviven a "docker compose down";
+# solo se borran con "docker compose down -v".
+volumes:
+  pgdata:

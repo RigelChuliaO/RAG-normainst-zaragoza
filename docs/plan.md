@@ -18,13 +18,13 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 | F1 · RAG mínimo en Python puro | ✅ | 31 / 31 | 14 / 14 h |
 | F2 · Evaluación | ✅ | 10 / 10 | 8 / 8 h |
 | F2B · Port a LangChain | ✅ | 6 / 6 | 6 / 6 h |
-| F3 · Docker | 🔄 | 3 / 11 | 4,5 / 12 h |
+| F3 · Docker | 🔄 | 6 / 11 | 7 / 12 h |
 | F4 · API e interfaz | ⬜ | 0 / 8 | 0 / 8 h |
 | F5 · Búsqueda híbrida y re-ranking | ⬜ | 0 / 6 | 0 / 10 h |
 | F6 · Grafo de conocimiento | ⬜ | 0 / 8 | 0 / 20 h |
 | F7 · Function calling y agentes | ⬜ | 0 / 7 | 0 / 12 h |
 | F8 · Airflow (opcional) | ⬜ | 0 / 6 | 0 / 20 h |
-| **Total** | | **59 / 102** | **34,5 / 112 h** |
+| **Total** | | **62 / 102** | **37 / 112 h** |
 
 **Cómo se trabaja en local (para no repetir errores ya cometidos):**
 
@@ -42,6 +42,8 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 - [x] **Tablas en los chunks:** en la Fase 1, texto tal cual + título de la tabla; mejora medible después.
 - [ ] **VRAM (opcional):** el 4b-instruct funciona repartido CPU/GPU en 12-21 s; liberar VRAM lo aceleraría. Con el escritorio abierto hay ~2 GB ocupados; liberarla asignando las aplicaciones de escritorio a la gráfica integrada y medir si Qwen 3-4B en Q4 cabe entero; si no, probar Qwen3 1,7B.
 - [ ] **Completitud y «no consta» (medido en la Fase 2):** completas 0,74; q06 sigue sin la IT 3.8; 5 respuestas mixtas (responden y añaden «No consta»); y cuando la recuperación falla inventa «Sí, puede» (q28-q30). Probar en la Fase 5: reescribir la pregunta al vocabulario del RITE, re-ranking y ajustar la regla 3 del prompt; medir siempre contra la baseline. Propuesta para la regla 3 (vista en la demo con la pregunta de los recuperadores de calor): «si los fragmentos no contienen NADA, solo «No consta en el RITE.»; si contienen una parte, responde esa parte con citas y di qué no aparece, sin usar la fórmula».
+- [ ] **Normalizar la pregunta antes del embedding (Fase 5):** visto en la demo dentro de Docker (9/12). La misma pregunta escrita con comillas dio 1 token más y similitudes distintas (0,892 frente a 0,896; la 3.ª y la 4.ª están a 0,001). En la terminal el shell quita las comillas; en la interfaz forman parte del texto. Propuesta: quitar comillas de los extremos y espacios repetidos antes de `query_input`. Medir contra la baseline, porque puede cambiar el orden cuando dos puntuaciones están muy cerca.
+- [ ] **Más documentos además del RITE (tras la Fase 4):** el usuario quiere añadir otras normativas cuando el sistema esté montado. Solo de fuente libre (BOE, CTE), nunca UNE. Ya preparado: `doc` en los metadatos e ids con prefijo de documento. Atado al RITE: los patrones de `extract.py` y `chunk.py` (IT, apéndices, prefijo `RITE:`), el prompt, `NO_CONSTA` y la etiqueta de la cita en `generate.py`, y el golden set. Plan: un perfil de troceado por documento, prompt y citas a partir de los metadatos, re-medir las preguntas del RITE (más documentos = más distractores) y añadir preguntas de cada documento nuevo y entre documentos. En pgvector, filtro `WHERE doc = ...` y reingesta idempotente por documento.
 - [ ] **Relaciones "modifica" (Fase 6):** no están en el PDF consolidado; hay que sacarlas del HTML o del análisis del BOE.
 - [x] **Pendiente técnico de la Fase 3:** lockfile con versiones exactas (ver ADR-003). Hecho: `requirements.lock`, solo para la imagen Docker (Linux).
 
@@ -244,11 +246,11 @@ Se marcan con `[x]` al terminarlas, y se actualiza la tabla de [Progreso](#progr
 - [x] Conceptos: imagen frente a contenedor, capas y caché, volúmenes, redes, puertos, variables de entorno. *Incluye el backend WSL2 de Docker Desktop y la prueba con hello-world (imagen frente a contenedor, `--rm`).* · *2 h*
 - [x] Lockfile con versiones exactas (ADR-003). *`requirements.lock` (108 paquetes) generado con `pip-compile` dentro de un contenedor `python:3.12-slim`, con el `pip freeze` de Windows como constraints: mismas versiones que la baseline, `torch==2.15.0+cpu`, sin paquetes de NVIDIA. Solo cambia `uvloop` (exclusivo de Linux). Para actualizar: `pip-compile --upgrade-package <paquete>`, que respeta el resto de versiones del lock.* · *0,5 h*
 - [x] `Dockerfile` de la aplicación (dependencias antes que código, sin CUDA si no hace falta). *`python:3.12-slim` fijada por digest; capas: dependencias del lock → modelo e5 dentro de la imagen (`HF_HUB_OFFLINE=1`) → `src/` (con `PYTHONPATH`, sin `pip install .`); usuario `app` sin privilegios; `.dockerignore` con lista blanca. Comprobado: la misma pregunta con `retrieve --compare` da los mismos 5 chunks y puntuaciones dentro y fuera de Docker, con Chroma montado desde `chroma/`.* · *2 h*
-- [ ] Contenedor de Postgres con pgvector. · *1 h*
+- [x] Contenedor de Postgres con pgvector. *Servicio `db` con `pgvector/pgvector:0.8.7-pg18`; credenciales en `.env` (fuera del repo, compose se para si falta la contraseña); puerto solo en `127.0.0.1`; healthcheck con `pg_isready`. Comprobado: extensión `vector` 0.8.7 y la app resuelve `db` por DNS dentro de la red de compose.* · *1 h*
 - [ ] Migrar el almacén de Chroma a pgvector. · *2 h*
-- [ ] Volumen para que el índice sobreviva a reinicios. · *0,5 h*
-- [ ] Conexión con Ollama en el host (`host.docker.internal`). · *1 h*
-- [ ] `docker-compose.yml` con los servicios. · *1,5 h*
+- [x] Volumen para que el índice sobreviva a reinicios. *Volumen con nombre `pgdata` montado en `/var/lib/postgresql` (la ruta cambió en Postgres 18). Comprobado con una tabla de prueba: sobrevive a `docker compose down` y `up`. Se volverá a comprobar con el índice tras la migración.* · *0,5 h*
+- [x] Conexión con Ollama en el host (`host.docker.internal`). *`generate.py` lee `LLM_BASE_URL` y `LLM_API_KEY` del entorno (por defecto, el Ollama local; una variable vacía cuenta como ausente), con 3 pruebas nuevas. Primera respuesta completa desde el contenedor: cita la IT 1.1.4.3.2 (30 °C), mismos 5 chunks.* · *1 h*
+- [ ] `docker-compose.yml` con los servicios. *En curso: servicios `app` (línea de órdenes, `docker compose run`) y `ui` (la demo de Streamlit en http://localhost:8501, `docker compose up ui`), con la misma imagen; el lock incluye ya el extra `[demo]` con las versiones de Windows. Falta el servicio de Postgres.* · *1,5 h*
 - [ ] Comprobar que la evaluación da lo mismo que antes de migrar. · *0,75 h*
 - [ ] README: `docker compose up` como única orden. · *0,5 h*
 - [ ] Commit de la Fase 3. · *0,25 h*

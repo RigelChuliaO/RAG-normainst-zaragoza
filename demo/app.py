@@ -90,7 +90,7 @@ def load_retriever() -> Retriever:
 
 @st.cache_resource
 def load_client():
-    return make_client()        # cliente OpenAI contra Ollama (http://localhost:11434/v1)
+    return make_client()        # cliente OpenAI contra Ollama (LLM_BASE_URL o http://localhost:11434/v1)
 
 
 def ask(question: str, k: int, lookup: bool, use_llm: bool, llm: str) -> dict:

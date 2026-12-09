@@ -8,6 +8,7 @@
 # 2. Permitir solo lo necesario
 !requirements.lock
 !src/
+!demo/
 
 # 3. Dentro de lo permitido, quitar la basura que genera Python
 **/__pycache__

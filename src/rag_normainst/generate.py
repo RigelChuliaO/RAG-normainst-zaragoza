@@ -9,16 +9,22 @@ marca que no corresponde a ningún chunk se detecta automáticamente.
 El LLM se llama con el cliente `openai` contra el endpoint compatible de Ollama
 (http://localhost:11434/v1). El mismo código sirve contra Azure OpenAI cambiando
 la URL base y la clave.
+
+La URL y la clave se leen de las variables de entorno LLM_BASE_URL y LLM_API_KEY
+(Fase 3). Sin ellas, se usa el Ollama local de siempre. Dentro de Docker,
+LLM_BASE_URL=http://host.docker.internal:11434/v1, porque allí "localhost" es el
+propio contenedor y no el PC donde corre Ollama.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from dataclasses import dataclass, field
 
 DEFAULT_LLM = "qwen3:4b-instruct"
-OLLAMA_BASE_URL = "http://localhost:11434/v1"
+OLLAMA_BASE_URL = "http://localhost:11434/v1"  # valor por defecto si no hay LLM_BASE_URL
 # Ventana de contexto que Ollama da al modelo por defecto (se ve en `ollama ps`).
 # Si el prompt llega a llenarla, Ollama recorta el principio SIN avisar.
 NUM_CTX = 4096
@@ -140,7 +146,21 @@ def generate(question: str, hits, client, model: str = DEFAULT_LLM) -> Answer:
     )
 
 
-def make_client(base_url: str = OLLAMA_BASE_URL):
-    """Cliente OpenAI apuntando a Ollama (la clave es obligatoria pero no se usa)."""
+def llm_base_url() -> str:
+    """URL del endpoint del LLM: la variable LLM_BASE_URL o, si no hay, el Ollama local.
+
+    Se usa `or` y no el segundo argumento de os.environ.get: una variable definida
+    pero vacía (LLM_BASE_URL= en un .env) devolvería "" y el cliente fallaría.
+    """
+    return os.environ.get("LLM_BASE_URL") or OLLAMA_BASE_URL
+
+
+def make_client(base_url: str | None = None):
+    """Cliente OpenAI apuntando a Ollama (la clave es obligatoria pero Ollama no la usa).
+
+    La URL se resuelve AQUÍ, al crear el cliente, y no como valor por defecto del
+    argumento: los valores por defecto se evalúan una sola vez, al importar el módulo.
+    """
     from openai import OpenAI
-    return OpenAI(base_url=base_url, api_key="ollama")
+    return OpenAI(base_url=base_url or llm_base_url(),
+                  api_key=os.environ.get("LLM_API_KEY") or "ollama")
