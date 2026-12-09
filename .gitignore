@@ -26,3 +26,7 @@ Thumbs.db
 
 # Análisis del repositorio (dashboard generado)
 analisis-repo/
+
+# Vídeos de los apuntes: pesan decenas de MB y quedarían para siempre en el historial.
+# Se enlazan desde YouTube en lugar de subirlos.
+docs/Apuntes/*.mp4
