@@ -10,7 +10,7 @@ Apuntes de estudio, un documento por fase, con los conceptos teóricos, las deci
 | 1 | [RAG mínimo en Python puro](Fase%201%20-%20RAG%20minimo%20en%20Python%20puro.md) | ✅ | extracción de PDF, chunking, embeddings, coseno, Chroma, top-k, búsqueda por id, prompt con citas, «no consta» |
 | 2 | [Evaluación](Fase%202%20-%20Evaluacion.md) | ✅ | golden set, hit@k, recall@k, MRR, corrección por código, fidelidad, LLM como juez, kappa de Cohen, regression suite |
 | 2B | [Port a LangChain](Fase%202B%20-%20Port%20a%20LangChain.md) | ✅ | Runnable, LCEL, Document, Retriever, valores por defecto, dependencias, no determinismo de HNSW |
-| 3 | Docker | ⬜ se añadirá al terminar la fase | |
+| 3 | [Docker y Postgres + pgvector](Fase%203%20-%20Docker%20y%20Postgres.md) | ✅ | imagen y contenedor, capas y caché, WSL2, volúmenes y bind mounts, redes y `localhost`, lockfile y constraints, compose (healthcheck, perfiles), pgvector, búsqueda exacta |
 | 4 | API e interfaz | ⬜ | |
 | 5 | Búsqueda híbrida y re-ranking | ⬜ | |
 | 6 | Grafo de conocimiento | ⬜ | |
@@ -30,5 +30,7 @@ Apuntes de estudio, un documento por fase, con los conceptos teóricos, las deci
 
 - Vídeo **«1 Anatomia de un RAG.mp4»** (en esta carpeta).
 - `Apuntes la complejidad oculta del RAG.md` (raíz del repositorio): los 25 conceptos del «iceberg» del RAG.
-- `docs/decisions.es.md`: registro de decisiones completo (ADR-001 a ADR-009).
+- `docs/decisions.es.md`: registro de decisiones completo (ADR-001 a ADR-010).
+- Guion para vídeo de la Fase 3: [Fase 3 del RAG Docker y Postgres (guion para vídeo)](Fase%203%20del%20RAG%20Docker%20y%20Postgres%20(guion%20para%20v%C3%ADdeo).md).
+- Recursos de Docker: vídeo «DOCKER De NOVATO a PRO!» (en español) · curso de Luis Llamas: https://www.luisllamas.es/curso-docker/ · itinerario oficial: https://docs.docker.com/learn/paths/get-started-with-docker-containers/
 - Vídeo sobre HNSW: https://www.youtube.com/watch?v=1nXHi0dIvUU

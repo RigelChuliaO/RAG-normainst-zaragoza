@@ -415,7 +415,7 @@ Un RAG en producción tiene dos consumidores de recursos que compiten: la recupe
 
 ## Relación con tu proyecto: el RAG del RITE
 
-De los 25 conceptos, el proyecto ya ha trabajado **9 a fondo** y **7 en parte**; **5 están planificados** en las fases 2B, 5, 6 y 7, y **4 no están en el plan**. Estado a 25 de noviembre de 2026, según `docs/plan.md` y el estado del proyecto (fases 0, 1 y 2 cerradas; siguiente, Fase 2B).
+De los 25 conceptos, el proyecto ya ha trabajado **10 a fondo** y **7 en parte**; **4 están planificados** en las fases 5, 6 y 7, y **4 no están en el plan**. Estado a 9 de diciembre de 2026, según `docs/plan.md` y el estado del proyecto (fases 0, 1, 2, 2B y 3 cerradas; siguiente, Fase 4).
 
 Leyenda: **Hecho** = implementado y medido · **Parcial** = tocado, con huecos conocidos · **Planificado** = tiene fase asignada · **Fuera del plan** = no previsto.
 
@@ -425,11 +425,11 @@ Leyenda: **Hecho** = implementado y medido · **Parcial** = tocado, con huecos c
 | --- | --- | --- | --- |
 | Cargadores de datos | Hecho | F1 | PyMuPDF sobre el PDF consolidado del RITE (BOE-A-2007-15820). ADR-004 |
 | Troceo y embeddings | Hecho | F1 | Troceo por estructura (artículo / IT), MAX\_WORDS 250, 417 chunks, ADR-005. `multilingual-e5-base` en CPU, medida en tokens, ADR-006. Pendiente: comparar con e5-small y bge-m3 |
-| Bases de vectores | Hecho | F1 → F3 | Chroma (SQLite + HNSW), comparado con búsqueda exacta en NumPy. Migración a Postgres + pgvector en la Fase 3 |
+| Bases de vectores | Hecho | F1, F3 | F1: Chroma (SQLite + HNSW), comparado con búsqueda exacta en NumPy. F3: Postgres + pgvector en un contenedor, con búsqueda exacta (sin HNSW) y los metadatos como columnas para filtrar en SQL; 42/42 listas iguales que NumPy y una métrica que ya no cambia de un día para otro. ADR-010 |
 | Pipeline de recuperación básica | Hecho | F1 | Top-k (k=5) y `search_with_lookup`, que busca por id si la pregunta nombra una IT o un artículo |
 | Plantillas de prompts | Hecho | F1 | Prompt de 6 reglas, fragmentos numerados, citas `[n]` traducidas por código, salida «No consta en el RITE.» |
 | LLMs + recuperación | Hecho | F1 | `qwen3:4b-instruct` en Ollama, temperatura 0, `RAG.answer()`. ADR-007 (instruct frente a razonador; el 1.7b no cita) |
-| LangChain y LlamaIndex | Planificado | F2B, F7 | Port a LangChain con la misma interfaz `answer()` y el mismo `run_eval.py`; LangGraph en la Fase 7. LlamaIndex no está en el plan |
+| LangChain y LlamaIndex | Hecho | F2B, F7 | Port a LangChain en la 2B con la misma interfaz `answer()` y el mismo `run_eval.py`: mismos resultados dentro del ruido, 138 líneas propias frente a 238 y 15 paquetes más; queda como extra opcional (ADR-009). LangGraph en la Fase 7. LlamaIndex no está en el plan |
 
 ### Bloque II. Recuperación avanzada
 
@@ -447,7 +447,7 @@ Leyenda: **Hecho** = implementado y medido · **Parcial** = tocado, con huecos c
 
 | Concepto | Estado | Fase | Qué se ha hecho o se hará |
 | --- | --- | --- | --- |
-| Métricas de evaluación | Hecho | F2 | Golden set de 42 preguntas (14 tipos, 6 sin respuesta, 8 holdout). hit@k, recall@k, MRR, cobertura, citas, abstención. Baseline v0: hit@5 0,86 · MRR 0,70 · correctas 0,76 · completas 0,74 |
+| Métricas de evaluación | Hecho | F2 | Golden set de 42 preguntas (14 tipos, 6 sin respuesta, 8 holdout). hit@k, recall@k, MRR, cobertura, citas, abstención. Baseline v0: hit@5 0,86 · MRR 0,70 · correctas 0,76 · completas 0,74. Fase 3 (búsqueda exacta, en Docker): hit@5 0,89 · MRR 0,72 · correctas 0,79 · completas 0,76; la diferencia es una sola pregunta (q07) que HNSW perdía algunos días |
 | Precisión vs. exhaustividad | Parcial | F2 | Recall@k y el compromiso fidelidad / completitud están medidos. No se calcula precision@k |
 | Detección y control de alucinaciones | Parcial | F1, F2, F5 | «No consta», citas validadas por código, juez de fidelidad (kappa 0,71), 0/6 invenciones en preguntas sin respuesta. Hueco: cuando la recuperación falla, inventa «Sí, puede» (q28-q30) |
 | Análisis de errores y bucles de feedback | Hecho | F2 | Diagnóstico automático fallo de recuperación / de generación; la revisión manual destapó 3 errores del corrector y 3 del solucionario. Regression suite y holdout |
@@ -461,10 +461,10 @@ Leyenda: **Hecho** = implementado y medido · **Parcial** = tocado, con huecos c
 | Máscaras de PII | Fuera del plan | — | No aplica al corpus: normativa pública y regla «nada de datos personales». Solo relevante si la API de la Fase 4 guarda preguntas de usuarios |
 | Recuperación segura | Parcial | F0, F7 | Todo en local y credenciales en `.env`. Sin control de acceso (no hace falta con un corpus público). La inyección de prompts será relevante con las herramientas de la Fase 7 |
 | Chequeos éticos de sesgos | Parcial | F2 | Métricas desglosadas por 14 tipos de pregunta. El sesgo principal del corpus es temporal: una sola versión consolidada (02/08/2022) |
-| Restricciones de hardware | Hecho | F1, F3 | GTX 1650 de 4 GB con unos 2 GB libres: embeddings en CPU, LLM de 4B repartido CPU/GPU. GPU desde Docker con WSL2 en la Fase 3 |
+| Restricciones de hardware | Hecho | F1, F3 | GTX 1650 de 4 GB con unos 2 GB libres: embeddings en CPU, LLM de 4B repartido CPU/GPU. En la Fase 3, Ollama se queda fuera de Docker (en Windows, con la GPU) y los contenedores llegan a él por `host.docker.internal`; la imagen lleva torch solo para CPU, sin CUDA |
 | Destilación de conocimiento | Fuera del plan | — | Extensión posible: enseñar al `qwen3:1.7b` (que no cita) con respuestas del 4B o de un modelo mayor, y medir contra la baseline |
 
-**Lectura.** El proyecto cubre bien la superficie del iceberg y el núcleo de la evaluación, que era su objetivo hasta la Fase 2. La Fase 5 concentra tres conceptos (re-ranking, reformulación, híbrida) y es la que ataca los fallos ya medidos. Los cuatro conceptos fuera del plan son razonables de dejar fuera por el tipo de corpus, salvo el feedback de usuario, que cuesta poco añadir en la Fase 4.
+**Lectura.** El proyecto cubre bien la superficie del iceberg y el núcleo de la evaluación, que era su objetivo hasta la Fase 2. La Fase 3 (Docker, lockfile, Postgres + pgvector) no es un concepto del iceberg, pero hace el sistema reproducible y deja la métrica estable, que es la base para medir las mejoras siguientes. La Fase 5 concentra tres conceptos (re-ranking, reformulación, híbrida) y es la que ataca los fallos ya medidos. Los cuatro conceptos fuera del plan son razonables de dejar fuera por el tipo de corpus, salvo el feedback de usuario, que cuesta poco añadir en la Fase 4.
 
 ## Propuesta de orden para el curso
 
