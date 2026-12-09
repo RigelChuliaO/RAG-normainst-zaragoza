@@ -1,0 +1,15 @@
+# .dockerignore: qué ficheros de la carpeta se envían a Docker al construir la imagen.
+# Lista BLANCA: se excluye todo y se permite solo lo que la imagen necesita.
+# Así nunca entran por descuido .env, el PDF del BOE, chroma/, .git ni los resultados.
+
+# 1. Excluir todo
+*
+
+# 2. Permitir solo lo necesario
+!requirements.lock
+!src/
+
+# 3. Dentro de lo permitido, quitar la basura que genera Python
+**/__pycache__
+**/*.pyc
+**/*.egg-info

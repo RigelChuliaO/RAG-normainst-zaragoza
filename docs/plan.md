@@ -18,13 +18,13 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 | F1 · RAG mínimo en Python puro | ✅ | 31 / 31 | 14 / 14 h |
 | F2 · Evaluación | ✅ | 10 / 10 | 8 / 8 h |
 | F2B · Port a LangChain | ✅ | 6 / 6 | 6 / 6 h |
-| F3 · Docker | ⬜ | 0 / 11 | 0 / 12 h |
+| F3 · Docker | 🔄 | 3 / 11 | 4,5 / 12 h |
 | F4 · API e interfaz | ⬜ | 0 / 8 | 0 / 8 h |
 | F5 · Búsqueda híbrida y re-ranking | ⬜ | 0 / 6 | 0 / 10 h |
 | F6 · Grafo de conocimiento | ⬜ | 0 / 8 | 0 / 20 h |
 | F7 · Function calling y agentes | ⬜ | 0 / 7 | 0 / 12 h |
 | F8 · Airflow (opcional) | ⬜ | 0 / 6 | 0 / 20 h |
-| **Total** | | **56 / 102** | **30 / 112 h** |
+| **Total** | | **59 / 102** | **34,5 / 112 h** |
 
 **Cómo se trabaja en local (para no repetir errores ya cometidos):**
 
@@ -43,7 +43,7 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 - [ ] **VRAM (opcional):** el 4b-instruct funciona repartido CPU/GPU en 12-21 s; liberar VRAM lo aceleraría. Con el escritorio abierto hay ~2 GB ocupados; liberarla asignando las aplicaciones de escritorio a la gráfica integrada y medir si Qwen 3-4B en Q4 cabe entero; si no, probar Qwen3 1,7B.
 - [ ] **Completitud y «no consta» (medido en la Fase 2):** completas 0,74; q06 sigue sin la IT 3.8; 5 respuestas mixtas (responden y añaden «No consta»); y cuando la recuperación falla inventa «Sí, puede» (q28-q30). Probar en la Fase 5: reescribir la pregunta al vocabulario del RITE, re-ranking y ajustar la regla 3 del prompt; medir siempre contra la baseline. Propuesta para la regla 3 (vista en la demo con la pregunta de los recuperadores de calor): «si los fragmentos no contienen NADA, solo «No consta en el RITE.»; si contienen una parte, responde esa parte con citas y di qué no aparece, sin usar la fórmula».
 - [ ] **Relaciones "modifica" (Fase 6):** no están en el PDF consolidado; hay que sacarlas del HTML o del análisis del BOE.
-- [ ] **Pendiente técnico de la Fase 3:** lockfile con versiones exactas (ver ADR-003).
+- [x] **Pendiente técnico de la Fase 3:** lockfile con versiones exactas (ver ADR-003). Hecho: `requirements.lock`, solo para la imagen Docker (Linux).
 
 ## Enfoque: Python puro primero, LangChain después
 
@@ -239,11 +239,11 @@ Se marcan con `[x]` al terminarlas, y se actualiza la tabla de [Progreso](#progr
 - [x] Tabla Python puro vs LangChain en el README (métricas, líneas de código, dependencias). *238 frente a 138 líneas propias (+ ~35 reutilizadas); 3 dependencias directas, 15 paquetes.* · *1 h*
 - [x] Cuándo SÍ y cuándo NO usar el framework, por escrito en `decisions.md`. *ADR-009: la línea principal sigue en Python llano; el port queda como extra opcional.* · *0,75 h*
 
-### F3 · Docker ⬜
+### F3 · Docker 🔄
 
-- [ ] Conceptos: imagen frente a contenedor, capas y caché, volúmenes, redes, puertos, variables de entorno. · *2 h*
-- [ ] Lockfile con versiones exactas (ADR-003). · *0,5 h*
-- [ ] `Dockerfile` de la aplicación (dependencias antes que código, sin CUDA si no hace falta). · *2 h*
+- [x] Conceptos: imagen frente a contenedor, capas y caché, volúmenes, redes, puertos, variables de entorno. *Incluye el backend WSL2 de Docker Desktop y la prueba con hello-world (imagen frente a contenedor, `--rm`).* · *2 h*
+- [x] Lockfile con versiones exactas (ADR-003). *`requirements.lock` (108 paquetes) generado con `pip-compile` dentro de un contenedor `python:3.12-slim`, con el `pip freeze` de Windows como constraints: mismas versiones que la baseline, `torch==2.15.0+cpu`, sin paquetes de NVIDIA. Solo cambia `uvloop` (exclusivo de Linux). Para actualizar: `pip-compile --upgrade-package <paquete>`, que respeta el resto de versiones del lock.* · *0,5 h*
+- [x] `Dockerfile` de la aplicación (dependencias antes que código, sin CUDA si no hace falta). *`python:3.12-slim` fijada por digest; capas: dependencias del lock → modelo e5 dentro de la imagen (`HF_HUB_OFFLINE=1`) → `src/` (con `PYTHONPATH`, sin `pip install .`); usuario `app` sin privilegios; `.dockerignore` con lista blanca. Comprobado: la misma pregunta con `retrieve --compare` da los mismos 5 chunks y puntuaciones dentro y fuera de Docker, con Chroma montado desde `chroma/`.* · *2 h*
 - [ ] Contenedor de Postgres con pgvector. · *1 h*
 - [ ] Migrar el almacén de Chroma a pgvector. · *2 h*
 - [ ] Volumen para que el índice sobreviva a reinicios. · *0,5 h*

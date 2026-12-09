@@ -418,7 +418,7 @@ footer{color:var(--muted); font-size:13px}
    Cada tarea es [texto, hecha, horas estimadas]. Las horas de cada fase suman sus h. El estado de cada fase se calcula a partir de sus tareas:
    todas hechas = terminada; alguna hecha = en curso; ninguna = pendiente.
    Actualizado el 13 de noviembre de 2026. */
-const UPDATED = "2 de diciembre de 2026";
+const UPDATED = "9 de diciembre de 2026";
 const PHASES = [
   {id:"f0", name:"F0 · Repositorio", h:2, s:1, e:1, core:true,
    goal:"Repositorio en GitHub, entorno conda solo para el intérprete con dependencias en pyproject.toml, paquete instalable con src layout, .gitignore con .env, .gitattributes, licencia MIT, README inicial y registro de decisiones.",
@@ -516,9 +516,9 @@ const PHASES = [
    check:"Borras los contenedores, haces docker compose up y la evaluación da lo mismo que antes.",
    out:"docker compose up y el sistema funciona entero.",
    tasks:[{g:null, items:[
-     ["Conceptos: imagen frente a contenedor, capas y caché, volúmenes, redes, puertos, variables de entorno", false, 2],
-     ["Lockfile con versiones exactas (ADR-003)", false, 0.5],
-     ["Dockerfile de la aplicación (dependencias antes que código, sin CUDA si no hace falta)", false, 2],
+     ["Conceptos: imagen frente a contenedor, capas y caché, volúmenes, redes, puertos, variables de entorno (y backend WSL2)", true, 2],
+     ["Lockfile con versiones exactas (ADR-003): requirements.lock, mismas versiones que la baseline, torch +cpu", true, 0.5],
+     ["Dockerfile de la aplicación: lock → modelo e5 → código, usuario sin privilegios; mismo resultado dentro y fuera", true, 2],
      ["Contenedor de Postgres con pgvector", false, 1],
      ["Migrar el almacén de Chroma a pgvector", false, 2],
      ["Volumen para que el índice sobreviva a reinicios", false, 0.5],
@@ -685,7 +685,7 @@ const TODO = [
   ["VRAM (opcional): el 4b-instruct va repartido CPU/GPU en 12-21 s; liberar VRAM lo aceleraría", false],
   ["Completitud y «no consta»: completas 0,74, inventa si la recuperación falla; probar en la F5", false],
   ["Relaciones «modifica» (F6): no están en el PDF; HTML o análisis del BOE", false],
-  ["Lockfile con versiones exactas (F3, ADR-003)", false]
+  ["Lockfile con versiones exactas (F3, ADR-003)", true]
 ];
 
 /* Estado guardado en este navegador */
