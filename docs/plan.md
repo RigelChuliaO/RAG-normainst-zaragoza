@@ -4,9 +4,9 @@
 
 ## Estado actual (noviembre de 2026)
 
-**Fase actual:** **Fase 4 (API e interfaz)**. La **Fase 3 está cerrada**: todo el sistema en Docker (`docker compose up`: interfaz de Streamlit + Postgres con pgvector), lockfile, Ollama en el host por `host.docker.internal`, migración a pgvector con búsqueda exacta (ADR-010) y la evaluación igual que antes de migrar (42/42 listas; generación 0,79/0,76). Fase 2B: port a LangChain, ADR-009. Fase 2 (`e409e93`): golden set, evaluación, juez calibrado (ADR-008) y baseline v0. Fase 1: `c30e6b6`, `d07eb06`, `af06419`, `ae8cb8e`, `50f8941` (ADR-004 a 007).
+**Fase actual:** **Fase 5 (búsqueda híbrida y re-ranking)**. La **Fase 4 está cerrada**: API con FastAPI y esquemas Pydantic (`/health`, `/search`, `/ask`, documentación en `/docs`), la interfaz de Streamlit como cliente de la API (`api_client.py`), tercer servicio `api` en el compose con healthcheck y un Dockerfile multi-stage (imagen `ui` de 808 MB frente a `backend` de 5 GB). Hallazgo: en Windows `localhost` costaba 2 s por conexión con Ollama; la URL por defecto es `127.0.0.1`. Fase 3: todo en Docker con Postgres + pgvector y búsqueda exacta (ADR-010). Fase 2B: port a LangChain, ADR-009. Fase 2 (`e409e93`): golden set, evaluación, juez calibrado (ADR-008) y baseline v0. Fase 1: `c30e6b6`, `d07eb06`, `af06419`, `ae8cb8e`, `50f8941` (ADR-004 a 007).
 
-**Siguiente tarea:** la primera casilla sin marcar de la Fase 3, en [Tareas por fase](#tareas-por-fase).
+**Siguiente tarea:** la primera casilla sin marcar de la Fase 5, en [Tareas por fase](#tareas-por-fase).
 
 ### Progreso
 
@@ -19,12 +19,12 @@ Leyenda: ✅ terminada · 🔄 en curso · ⬜ sin empezar. En las listas, `[x]`
 | F2 · Evaluación | ✅ | 10 / 10 | 8 / 8 h |
 | F2B · Port a LangChain | ✅ | 6 / 6 | 6 / 6 h |
 | F3 · Docker | ✅ | 11 / 11 | 12 / 12 h |
-| F4 · API e interfaz | ⬜ | 0 / 8 | 0 / 8 h |
+| F4 · API e interfaz | ✅ | 8 / 8 | 8 / 8 h |
 | F5 · Búsqueda híbrida y re-ranking | ⬜ | 0 / 6 | 0 / 10 h |
 | F6 · Grafo de conocimiento | ⬜ | 0 / 8 | 0 / 20 h |
 | F7 · Function calling y agentes | ⬜ | 0 / 7 | 0 / 12 h |
 | F8 · Airflow (opcional) | ⬜ | 0 / 6 | 0 / 20 h |
-| **Total** | | **67 / 102** | **42 / 112 h** |
+| **Total** | | **75 / 102** | **50 / 112 h** |
 
 **Cómo se trabaja en local (para no repetir errores ya cometidos):**
 
@@ -255,16 +255,16 @@ Se marcan con `[x]` al terminarlas, y se actualiza la tabla de [Progreso](#progr
 - [x] README: `docker compose up` como única orden. *README y README.es: estado, diagrama de contenedores, sección «Fase 3 · Docker y Postgres + pgvector», fila de resultados, ADR-010 en la tabla, «Cómo se ejecuta» con Docker como camino principal (ingesta dentro de Docker incluida) y sin Docker como alternativa, estructura del repositorio. En el compose, `app` pasa al perfil `cli` (`up` arranca solo db y ui) y monta `data/` entero.* · *0,5 h*
 - [x] Commit de la Fase 3. *Comprobación final como si se clonara el repo: ingesta completa dentro de Docker desde el PDF (417 chunks, embeddings recalculados en Linux), migración, `pgstore check` 42/42 y evaluación con las mismas 42 listas; `docker compose up` arranca solo db y ui.* · *0,25 h*
 
-### F4 · API e interfaz ⬜
+### F4 · API e interfaz ✅
 
-- [ ] Concepto: por qué un esquema Pydantic y no un diccionario. · *0,75 h*
-- [ ] `Answer` como modelo Pydantic. · *0,5 h*
-- [ ] FastAPI: endpoints de pregunta y salud. · *2 h*
-- [ ] Revisar la documentación automática (`/docs`). · *0,25 h*
-- [ ] Interfaz Streamlit que llama a la API. *Adelantada una demo (`demo/app.py`, extra `[demo]`) que usa el RAG directamente, sin API: chat, trozos recuperados con su similitud y si se citaron, prompt exacto, tiempos y avisos (no consta, respuesta mixta, citas inválidas). En la Fase 4 pasará a llamar a la API.* · *2,5 h*
-- [ ] Tercer servicio en el compose. · *1 h*
-- [ ] Capturas y diagrama de arquitectura en el README. · *0,75 h*
-- [ ] Commit de la Fase 4. · *0,25 h*
+- [x] Concepto: por qué un esquema Pydantic y no un diccionario. *Regla: dataclass dentro, Pydantic en los bordes (lo que cruza la red). Pydantic valida al crear, serializa a JSON y alimenta `/docs`. Una cita inválida `[7]` no es un error de validación sino un dato (`invalid_labels`).* · *0,75 h*
+- [x] `Answer` como modelo Pydantic. *`Answer` y `Citation` heredan de `BaseModel` (con descripciones para `/docs`); `Citation` se crea con argumentos con nombre en `parse_citations`; `Hit` sigue como dataclass. `pydantic` declarado en `dependencies` y extra `[api]` (fastapi 0.166, uvicorn; dry-run limpio). `tests/test_answer_model.py`: 5 pruebas (JSON ida y vuelta, tipo incorrecto, solo con nombre, marca inválida como dato, listas no compartidas); 84 en total.* · *0,5 h*
+- [x] FastAPI: endpoints de pregunta y salud. *`src/rag_normainst/api.py`: `GET /health` (almacén con `SELECT 1` o `count()`, LLM con `models.list()` a 2 s sin reintentos; ok / degraded 200 / down 503), `POST /search` (solo recuperación) y `POST /ask` (`Answer` + trozos + prompt). `create_app(rag)` para probar con un RAG falso; RAG cargado una vez en el `lifespan`; rutas `def` y no `async def` (el RAG bloquea). Errores: Ollama caído 503, modelo no descargado 422, prompt que llena la ventana 422, Postgres caído 503. Tags y respuestas de error documentadas en `/docs`. `tests/test_api.py`: 14 pruebas; 98 en total.* · *2 h*
+- [x] Revisar la documentación automática (`/docs`). *Probado con el RAG real (Chroma fuera de Docker): `/health` ok, `/search` con «¿Qué dice la IT 1.2.4.7.4?» la trae primera con score 1,0, `/ask` responde con citas y prompt, y `{"question": "", "k": 50}` da 422 con dos errores. **Hallazgo:** `/health` daba `degraded` por `APITimeoutError`. Dos causas: un Ollama colgado (puerto en LISTENING sin aceptar conexiones; se arregla matando los procesos) y, debajo, que en Windows `localhost` prueba primero `::1`, Ollama solo escucha en `127.0.0.1` y Windows tarda 2 s en rechazar: 2,1 s por conexión nueva frente a 0,05 s. `OLLAMA_BASE_URL` pasa a `http://127.0.0.1:11434/v1` (también `.env.example`). En Docker no cambia nada (`host.docker.internal`).* · *0,25 h*
+- [x] Interfaz Streamlit que llama a la API. *`src/rag_normainst/api_client.py` (solo httpx): `API_URL` (por defecto `http://127.0.0.1:8000`), timeouts separados (conectar 5 s, leer 180 s), `ApiError` con mensaje claro para API apagada, tiempo agotado, 422 por campo y 503; `run_turn` pide `/ask` y, si falla, `/search` para enseñar los trozos igualmente. `demo/app.py` ya no importa el RAG: estado de `/health` en la barra lateral (caché de 10 s) y modelo por defecto tomado de la API. `tests/test_api_client.py`: 8 pruebas con `httpx.MockTransport`. Probado de punta a punta con `AppTest` y en Docker.* · *2,5 h*
+- [x] Tercer servicio en el compose. *Dockerfile multi-stage: `base` común, `ui` (requirements-ui.lock, 36 paquetes con las mismas versiones gracias a `-c requirements.lock`; solo `api_client.py` y `demo/`) y `backend` (última etapa; CMD uvicorn en 8000). `requirements.lock` regenerado: solo `+fastapi==0.166.0` (122 paquetes). Compose: servicio `api` (127.0.0.1:8000, healthcheck con Python a `/health`, `start_period` 90 s), `ui` con `API_URL=http://api:8000` y `depends_on: api healthy`; `app` y `api` comparten imagen. Imágenes: ui 808 MB (185 MB comprimida) frente a backend 5,02 GB (1,39 GB). Comprobado: db → api → ui en orden, `/health` ok con pgvector, respuesta con citas y, sin Ollama, aviso amarillo + 503 + trozos visibles.* · *1 h*
+- [x] Capturas y diagrama de arquitectura en el README. *README y README.es: estado con la Fase 4, tabla de fases (3 y 4 en ✅; la 3 seguía en ⬜), diagrama de contenedores con `api` (la interfaz solo habla con ella), sección «Fase 4 · API e interfaz» con dos capturas (`docs/img/fase4-ui-respuesta.png`, `fase4-ui-sin-ollama.png`), «Cómo se ejecuta» con el puerto 8000 y la demo en dos terminales, 106 pruebas y estructura del repositorio al día.* · *0,75 h*
+- [x] Commit de la Fase 4. *Lo hace el usuario con el mensaje preparado en `.git/MSG_fase4.txt`.* · *0,25 h*
 
 ### F5 · Búsqueda híbrida y re-ranking ⬜
 

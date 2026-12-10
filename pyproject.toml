@@ -25,6 +25,9 @@ dependencies = [
     "openai",
     "psycopg[binary]",
     "pgvector",
+    # Fase 4: Answer y Citation son modelos Pydantic. Ya llegaba con chromadb, pero
+    # ahora el código lo importa directamente: se declara.
+    "pydantic",
 ]
 
 [project.optional-dependencies]
@@ -43,11 +46,21 @@ langchain = [
     "langchain-chroma",
     "langchain-ollama",
 ]
-# Demo de chat con Streamlit (demo/app.py). Opcional: el RAG no la necesita.
+# Demo de chat con Streamlit (demo/app.py), cliente de la API. Opcional: el RAG no la necesita.
 # Streamlit y no Gradio: Gradio depende de huggingface_hub y podría cambiar su versión.
 # Se instala con: python -m pip install -e ".[demo]"
 demo = [
     "streamlit",
+    # Fase 4: la demo llama a la API por HTTP (rag_normainst.api_client). Ya llegaba
+    # con openai, pero la interfaz lo usa directamente y su imagen no llevará openai.
+    "httpx",
+]
+# Fase 4: la API (src/rag_normainst/api.py). uvicorn es el servidor que la ejecuta.
+# fastapi 0.166 encaja con lo instalado (starlette 1.10, pydantic 2.14): comprobado
+# con pip install --dry-run. Se instala con: python -m pip install -e ".[api]"
+api = [
+    "fastapi",
+    "uvicorn",
 ]
 
 [tool.pytest.ini_options]

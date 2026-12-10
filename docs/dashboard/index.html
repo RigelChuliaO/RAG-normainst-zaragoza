@@ -418,7 +418,7 @@ footer{color:var(--muted); font-size:13px}
    Cada tarea es [texto, hecha, horas estimadas]. Las horas de cada fase suman sus h. El estado de cada fase se calcula a partir de sus tareas:
    todas hechas = terminada; alguna hecha = en curso; ninguna = pendiente.
    Actualizado el 13 de noviembre de 2026. */
-const UPDATED = "9 de diciembre de 2026";
+const UPDATED = "9 de diciembre de 2026 (F4 cerrada)";
 const PHASES = [
   {id:"f0", name:"F0 · Repositorio", h:2, s:1, e:1, core:true,
    goal:"Repositorio en GitHub, entorno conda solo para el intérprete con dependencias en pyproject.toml, paquete instalable con src layout, .gitignore con .env, .gitattributes, licencia MIT, README inicial y registro de decisiones.",
@@ -534,14 +534,14 @@ const PHASES = [
    check:"Mandas una petición mal formada y la API responde 422 explicando qué campo falla.",
    out:"API documentada e interfaz utilizable. El proyecto ya es enseñable.",
    tasks:[{g:null, items:[
-     ["Concepto: por qué un esquema Pydantic y no un diccionario", false, 0.75],
-     ["Answer como modelo Pydantic", false, 0.5],
-     ["FastAPI: endpoints de pregunta y salud", false, 2],
-     ["Revisar la documentación automática (/docs)", false, 0.25],
-     ["Interfaz Streamlit que llama a la API", false, 2.5],
-     ["Tercer servicio en el compose", false, 1],
-     ["Capturas y diagrama de arquitectura en el README", false, 0.75],
-     ["Commit de la Fase 4", false, 0.25]]}]},
+     ["Concepto: por qué un esquema Pydantic y no un diccionario (dataclass dentro, Pydantic en los bordes)", true, 0.75],
+     ["Answer y Citation como modelos Pydantic; extra [api] con fastapi 0.166; 84 pruebas", true, 0.5],
+     ["FastAPI: /health, /search y /ask (rutas def, RAG en el lifespan, 503/422 con sentido); 98 pruebas", true, 2],
+     ["Revisar /docs con el RAG real; hallazgo: localhost costaba 2 s por conexión en Windows → 127.0.0.1", true, 0.25],
+     ["Streamlit llama a la API (api_client.py con httpx; sin Ollama enseña error y trozos)", true, 2.5],
+     ["Servicio api en el compose; Dockerfile multi-stage: ui 808 MB frente a backend 5 GB", true, 1],
+     ["README: sección Fase 4, diagrama con api y dos capturas", true, 0.75],
+     ["Commit de la Fase 4", true, 0.25]]}]},
   {id:"f5", name:"F5 · Búsqueda híbrida", h:10, s:8, e:9,
    goal:"Búsqueda léxica (BM25 o full-text de Postgres) más vectorial, re-ranking y filtros por metadatos en SQL.",
    concepts:["Por qué la semántica falla con códigos y números de artículo","Fusión de rankings","Cuándo compensa el coste de un re-ranker"],

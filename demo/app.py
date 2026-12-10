@@ -5,26 +5,31 @@ enseñan los trozos recuperados (con su similitud y si el modelo los citó), el
 prompt que se envía y los tiempos. El esquema de arriba numera los pasos, y
 cada número corresponde a una parte de la respuesta.
 
+Desde la Fase 4 la demo NO importa el RAG: se lo pide a la API (api.py) por HTTP,
+a través de rag_normainst.api_client. Ni torch ni el modelo e5 hacen falta aquí:
+lo que ves es exactamente lo que sirve /ask, y lo que mide la evaluación.
+
 Cómo funciona Streamlit (lo justo para leer este fichero):
   - El script ENTERO se vuelve a ejecutar de arriba abajo con cada interacción.
   - st.session_state guarda lo que debe sobrevivir a eso: el historial del chat.
-  - @st.cache_resource carga una sola vez lo caro: el modelo e5 y el índice.
+  - @st.cache_resource crea una sola vez el cliente HTTP (reutiliza la conexión).
 
-Uso (desde la raíz del repo, con el entorno activado y Ollama en marcha si
-quieres respuestas del LLM; el modo «solo recuperación» no lo necesita):
-  python -m pip install -e ".[demo]"
-  set HF_HUB_OFFLINE=1
-  streamlit run demo/app.py
+Uso (desde la raíz del repo, con el entorno activado). Dos terminales:
+  1) la API:      set HF_HUB_OFFLINE=1
+                  uvicorn rag_normainst.api:app --port 8000
+  2) la interfaz: python -m pip install -e ".[demo]"
+                  streamlit run demo/app.py
+Otra dirección para la API: variable API_URL (en el compose, http://api:8000).
+Ollama solo hace falta para las respuestas del LLM; «solo recuperación» no lo usa.
 """
 
 from __future__ import annotations
 
-import time
-
 import streamlit as st
 
-from rag_normainst.generate import DEFAULT_LLM, NO_CONSTA, build_messages, generate, make_client
-from rag_normainst.retrieve import BaseRetriever, cited_units, make_retriever
+from rag_normainst.api_client import health, make_http, run_turn
+
+FALLBACK_LLM = "qwen3:4b-instruct"   # solo si la API no dice cuál usa (está apagada)
 
 st.set_page_config(page_title="RAG del RITE · demo", layout="wide")
 
@@ -83,40 +88,15 @@ EXAMPLES = [
 ]
 
 
-@st.cache_resource(show_spinner="Cargando el modelo de embeddings y el índice (solo la primera vez)…")
-def load_retriever() -> BaseRetriever:
-    return make_retriever()     # e5-base en CPU + Chroma o pgvector, según VECTOR_STORE
-
-
 @st.cache_resource
-def load_client():
-    return make_client()        # cliente OpenAI contra Ollama (LLM_BASE_URL o http://localhost:11434/v1)
+def load_http():
+    return make_http()          # cliente httpx contra API_URL (o http://127.0.0.1:8000)
 
 
-def ask(question: str, k: int, lookup: bool, use_llm: bool, llm: str) -> dict:
-    """Ejecuta el RAG paso a paso y guarda TODO lo que se va a enseñar."""
-    retriever = load_retriever()
-    t0 = time.perf_counter()
-    hits = retriever.search_with_lookup(question, k) if lookup else retriever.search(question, k)
-    t_retrieve = time.perf_counter() - t0
-    turn = {
-        "question": question, "k": k, "lookup": lookup,
-        "cited_units": cited_units(question) if lookup else [],
-        "hits": [{"id": h.id, "score": h.score, "unit": h.unit, "title": h.title,
-                  "page": h.page_start, "text": h.text} for h in hits],
-        "prompt": build_messages(question, hits),
-        "t_retrieve": t_retrieve, "answer": None, "error": None,
-    }
-    if use_llm:
-        try:
-            a = generate(question, hits, load_client(), llm)
-            turn.update(answer=a.text, citations=[str(c) for c in a.citations],
-                        cited_labels=[c.label for c in a.citations], invalid=a.invalid_labels,
-                        no_consta=a.no_consta, mixed=a.mixed_no_consta, t_generate=a.seconds_generate,
-                        prompt_tokens=a.prompt_tokens, completion_tokens=a.completion_tokens)
-        except Exception as exc:     # Ollama apagado, modelo no descargado, prompt demasiado largo…
-            turn["error"] = str(exc)
-    return turn
+@st.cache_data(ttl=10, show_spinner=False)
+def api_health() -> dict:
+    """/health como mucho una vez cada 10 s (Streamlit re-ejecuta el script en cada clic)."""
+    return health(load_http())
 
 
 def render_turn(turn: dict) -> None:
@@ -126,8 +106,8 @@ def render_turn(turn: dict) -> None:
     with st.chat_message("assistant"):
         # ⑥ La respuesta
         if turn["error"]:
-            st.error(f"No se pudo generar la respuesta: {turn['error']}\n\n"
-                     "¿Está Ollama en marcha? Los trozos recuperados se ven igualmente abajo.")
+            st.error(f"No se pudo generar la respuesta. {turn['error']}"
+                     + ("\n\nLos trozos recuperados se ven igualmente abajo." if turn["hits"] else ""))
         elif turn["answer"] is None:
             st.info("Modo «solo recuperación»: no se ha llamado al LLM. Mira abajo qué trozos encontró la búsqueda.")
         else:
@@ -147,6 +127,8 @@ def render_turn(turn: dict) -> None:
                 st.warning("Respuesta sin ninguna cita: no se puede comprobar.")
 
         # Tiempos
+        if not turn["hits"]:     # la API no respondió: no hay nada más que enseñar
+            return
         cols = st.columns(4)
         cols[0].metric("③ Búsqueda", f"{turn['t_retrieve']*1000:.0f} ms")
         if turn.get("t_generate") is not None:
@@ -170,6 +152,8 @@ def render_turn(turn: dict) -> None:
                     st.text(h["text"])
 
         # ④ El prompt
+        if not turn["prompt"]:   # /search no construye prompt: el LLM no interviene
+            return
         with st.expander("④ El prompt que se envía al modelo (exactamente esto, nada más)"):
             for m in turn["prompt"]:
                 st.markdown(f"**{m['role']}**")
@@ -182,7 +166,17 @@ st.title("RAG del RITE · ¿cómo responde por dentro?")
 st.caption("Pregunta sobre el Reglamento de Instalaciones Térmicas en los Edificios y mira cada paso.")
 st.markdown(PIPELINE_SVG, unsafe_allow_html=True)
 
+status = api_health()
 with st.sidebar:
+    # El estado de la API, de un vistazo (el mismo /health que usará el compose).
+    if status["status"] == "ok":
+        st.success("API lista: almacén y LLM funcionan.")
+    elif status["status"] == "degraded":
+        st.warning(f"API sin LLM ({status['llm']}): solo funciona «solo recuperación».")
+    elif status["status"] == "down":
+        st.error(f"La API no llega al almacén vectorial ({status['vector_store']}).")
+    else:
+        st.error(f"No se puede conectar con la API ({status['detail']}).")
     st.header("Ajustes")
     use_llm = st.toggle("Generar respuesta con el LLM", value=True,
                         help="Apágalo para ver solo la búsqueda: es instantáneo y no necesita Ollama.")
@@ -190,7 +184,7 @@ with st.sidebar:
                   help="La evaluación usa k = 5. Más trozos = prompt más largo y más lento.")
     lookup = st.toggle("Búsqueda por id de «IT x.y.z» y «artículo N»", value=True,
                        help="Sin ella, «¿Qué dice la IT 1.2.4.7.4?» no se encuentra (q04 de la evaluación).")
-    llm = st.text_input("Modelo de Ollama", value=DEFAULT_LLM)
+    llm = st.text_input("Modelo de Ollama", value=status.get("llm_model") or FALLBACK_LLM)
     st.divider()
     st.subheader("Preguntas de ejemplo")
     st.caption("Las dos últimas son trampas medidas en la Fase 2: brecha de vocabulario y pregunta sin respuesta.")
@@ -208,6 +202,6 @@ for turn in st.session_state.turns:
 question = st.chat_input("Escribe tu pregunta sobre el RITE…") or st.session_state.pop("pending", None)
 if question:
     with st.spinner("Buscando en el RITE…" + (" y esperando al LLM (10-20 s)…" if use_llm else "")):
-        turn = ask(question, k, lookup, use_llm, llm)
+        turn = run_turn(load_http(), question, k, lookup, use_llm, llm)
     st.session_state.turns.append(turn)
     render_turn(turn)

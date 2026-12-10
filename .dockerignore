@@ -1,5 +1,5 @@
 # .dockerignore: qué ficheros de la carpeta se envían a Docker al construir la imagen.
-# Lista BLANCA: se excluye todo y se permite solo lo que la imagen necesita.
+# Lista BLANCA: se excluye todo y se permite solo lo que las imágenes necesitan.
 # Así nunca entran por descuido .env, el PDF del BOE, chroma/, .git ni los resultados.
 
 # 1. Excluir todo
@@ -7,6 +7,7 @@
 
 # 2. Permitir solo lo necesario
 !requirements.lock
+!requirements-ui.lock
 !src/
 !demo/
 

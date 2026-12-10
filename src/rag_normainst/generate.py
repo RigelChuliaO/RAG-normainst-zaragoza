@@ -7,7 +7,7 @@ no puede inventar un artículo: solo elegir entre los que le hemos dado, y una
 marca que no corresponde a ningún chunk se detecta automáticamente.
 
 El LLM se llama con el cliente `openai` contra el endpoint compatible de Ollama
-(http://localhost:11434/v1). El mismo código sirve contra Azure OpenAI cambiando
+(http://127.0.0.1:11434/v1). El mismo código sirve contra Azure OpenAI cambiando
 la URL base y la clave.
 
 La URL y la clave se leen de las variables de entorno LLM_BASE_URL y LLM_API_KEY
@@ -21,10 +21,14 @@ from __future__ import annotations
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from pydantic import BaseModel, Field
 
 DEFAULT_LLM = "qwen3:4b-instruct"
-OLLAMA_BASE_URL = "http://localhost:11434/v1"  # valor por defecto si no hay LLM_BASE_URL
+# Valor por defecto si no hay LLM_BASE_URL. 127.0.0.1 y NO "localhost" (medido en la
+# Fase 4): en Windows, "localhost" se traduce primero a ::1 (IPv6), Ollama solo escucha
+# en 127.0.0.1 (IPv4) y Windows tarda 2 s en rechazar ::1 antes de probar la IPv4.
+# Resultado: 2,1 s por conexión nueva con "localhost" frente a 0,05 s con 127.0.0.1.
+OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 # Ventana de contexto que Ollama da al modelo por defecto (se ve en `ollama ps`).
 # Si el prompt llega a llenarla, Ollama recorta el principio SIN avisar.
 NUM_CTX = 4096
@@ -53,27 +57,35 @@ def mentions_no_consta(text: str) -> bool:
     return NO_CONSTA.rstrip(".").lower() in text.lower()
 
 
-@dataclass
-class Citation:
-    label: int
-    id: str
-    unit: str
+# Fase 4: Citation y Answer son modelos Pydantic (antes, dataclasses) porque
+# cruzan la red: la API los devuelve como JSON y la interfaz los recibe.
+# Pydantic comprueba los tipos al crearlos, los convierte a JSON con
+# model_dump_json() y FastAPI los usa para generar la documentación de /docs.
+# Ojo: un BaseModel solo admite argumentos CON NOMBRE: Citation(label=1, ...).
+# Hit y los chunks de la ingesta siguen siendo dataclasses: no salen de Python.
+class Citation(BaseModel):
+    label: int = Field(description="número del fragmento en el prompt: la marca [n] de la respuesta")
+    id: str = Field(description="id del chunk citado")
+    unit: str = Field(description='unidad del RITE: "Artículo 2", "IT 1.1.4.1.2"...')
     title: str
-    page: int
+    page: int = Field(description="página del PDF consolidado donde empieza el chunk")
 
     def __str__(self) -> str:
         return f"[{self.label}] RITE, {self.unit}. {self.title} (pág. {self.page})"
 
 
-@dataclass
-class Answer:
+class Answer(BaseModel):
     question: str
-    text: str
-    citations: list[Citation] = field(default_factory=list)  # solo las que el modelo usó
-    retrieved_ids: list[str] = field(default_factory=list)    # lo que se le pasó
-    invalid_labels: list[int] = field(default_factory=list)   # marcas sin chunk: alarma
-    no_consta: bool = False          # la respuesta es SOLO «No consta en el RITE.»
-    mixed_no_consta: bool = False    # responde Y añade «No consta» (p. ej. al final)
+    text: str = Field(description="respuesta del LLM, con las marcas [n]")
+    # Pydantic copia los valores por defecto mutables en cada objeto: aquí `= []`
+    # es seguro (en un dataclass hacía falta field(default_factory=list)).
+    citations: list[Citation] = Field(default=[], description="solo los fragmentos que el modelo citó")
+    retrieved_ids: list[str] = Field(default=[], description="ids de los chunks que se pasaron al modelo, en orden")
+    # Una marca [7] con solo 5 fragmentos NO es un error de validación: es un DATO
+    # (el modelo se ha equivocado) y la interfaz debe enseñarlo como alarma.
+    invalid_labels: list[int] = Field(default=[], description="marcas [n] que no corresponden a ningún fragmento: alarma")
+    no_consta: bool = Field(default=False, description="la respuesta es SOLO «No consta en el RITE.»")
+    mixed_no_consta: bool = Field(default=False, description="responde Y además añade «No consta»")
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     seconds_retrieve: float = 0.0
@@ -107,7 +119,8 @@ def parse_citations(text: str, hits) -> tuple[list[Citation], list[int]]:
     valid = [n for n in labels if 1 <= n <= len(hits)]
     invalid = [n for n in labels if not 1 <= n <= len(hits)]
     citations = [
-        Citation(n, hits[n - 1].id, hits[n - 1].unit, hits[n - 1].title, hits[n - 1].page_start)
+        Citation(label=n, id=hits[n - 1].id, unit=hits[n - 1].unit,
+                 title=hits[n - 1].title, page=hits[n - 1].page_start)
         for n in valid
     ]
     return citations, invalid

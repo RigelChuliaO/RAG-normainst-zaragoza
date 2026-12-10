@@ -1,6 +1,10 @@
-# docker-compose.yml: los servicios del sistema y cómo se configuran (Fase 3).
-# Servicios: "app" (línea de órdenes) y "ui" (demo de Streamlit), con la MISMA imagen,
-# y "db" (Postgres con pgvector), con una imagen oficial de terceros.
+# docker-compose.yml: los servicios del sistema y cómo se configuran (Fases 3 y 4).
+# Servicios:
+#   ui   interfaz de Streamlit. Imagen LIGERA (etapa "ui" del Dockerfile): solo habla con la API.
+#   api  la API de FastAPI con el RAG. Imagen completa (etapa "backend": torch, e5).
+#   app  la línea de órdenes (ingesta, evaluación), con la MISMA imagen que api. Perfil "cli".
+#   db   Postgres con pgvector, imagen oficial de terceros.
+# Cadena de arranque: db (healthy) -> api (healthy) -> ui.
 #
 # Antes de nada: copia .env.example a .env y pon una contraseña en POSTGRES_PASSWORD.
 # Compose lee .env solo, y el .env nunca se sube al repo (está en .gitignore).
@@ -8,7 +12,8 @@
 # Uso:
 #   docker compose build
 #   docker compose run --rm app python -m rag_normainst.pgstore migrate   (una vez: Chroma -> Postgres)
-#   docker compose up                 -> db + ui; abre http://localhost:8501
+#   docker compose up                 -> db + api + ui; abre http://localhost:8501
+#                                        (la API y su /docs: http://localhost:8000/docs)
 #   docker compose run --rm app python -m rag_normainst.pipeline "pregunta"
 #   docker compose up -d pgadmin      -> visor de la base en http://localhost:5050 (opcional)
 
@@ -29,8 +34,10 @@ x-rag-env: &rag-env
 
 services:
   app:
-    # Construye la imagen con el Dockerfile de esta carpeta y la llama así.
-    build: .
+    # Construye la etapa "backend" del Dockerfile de esta carpeta y la llama así.
+    build:
+      context: .
+      target: backend
     image: rag-normainst:dev
     environment: *rag-env
 
@@ -61,38 +68,58 @@ services:
       - ./eval:/app/eval
       - ./data:/app/data
 
-  ui:
-    # La misma imagen que "app": la demo importa el RAG directamente (modelo e5 y almacén).
-    # En la Fase 4 pasará a llamar a la API y podrá ir en una imagen ligera, sin torch.
+  api:
+    # La API: la MISMA imagen que "app" (etapa backend). Su orden por defecto (CMD del
+    # Dockerfile) ya es uvicorn en 0.0.0.0:8000, así que no hace falta "command".
+    build:
+      context: .
+      target: backend
     image: rag-normainst:dev
-    build: .
-
-    # La orden que sustituye al CMD del Dockerfile:
-    #   --server.address=0.0.0.0  escucha en todas las interfaces del contenedor. Con el
-    #                             valor por defecto solo aceptaría conexiones desde DENTRO
-    #                             del propio contenedor (otra vez la trampa de localhost).
-    #   --server.headless=true    no intenta abrir un navegador (no hay ninguno dentro).
-    #   --browser.gatherUsageStats=false  sin estadísticas de uso enviadas fuera.
-    command:
-      - streamlit
-      - run
-      - demo/app.py
-      - --server.address=0.0.0.0
-      - --server.port=8501
-      - --server.headless=true
-      - --browser.gatherUsageStats=false
-
-    # Publica el puerto: "puerto de tu PC:puerto del contenedor".
-    ports:
-      - "8501:8501"
-
     environment: *rag-env
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy
-    # Sin montajes: con VECTOR_STORE=pgvector los vectores los sirve "db" por la red.
+
+    # Publicada SOLO en tu PC (127.0.0.1), para abrir /docs desde el navegador.
+    # La interfaz no lo necesita: dentro de la red de compose llega a "api:8000".
+    ports:
+      - "127.0.0.1:8000:8000"
+
+    # Healthcheck con /health. La imagen slim no trae curl: se usa Python, que sí está.
+    # urlopen lanza una excepción con un 503 (sin almacén) -> el comando falla -> "unhealthy".
+    # Sin Ollama, /health da 200 ("degraded"): la API está viva y /search funciona.
+    # start_period: margen para cargar e5 al arrancar; los fallos de ese rato no cuentan.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 90s
+
+  ui:
+    # La interfaz: etapa "ui" del Dockerfile. Sin torch, sin e5 y sin acceso a la base:
+    # todo lo pide a la API por HTTP (rag_normainst.api_client).
+    build:
+      context: .
+      target: ui
+    image: rag-normainst-ui:dev
+    # Su orden (streamlit run ... en 0.0.0.0:8501) está en el CMD de la etapa ui.
+
+    # Publica el puerto: "puerto de tu PC:puerto del contenedor".
+    ports:
+      - "8501:8501"
+
+    # La única configuración que necesita: dónde está la API. "api" es el nombre del
+    # servicio: el DNS de la red de compose lo traduce a su IP. Ni PG*, ni LLM_BASE_URL.
+    environment:
+      API_URL: http://api:8000
+
+    # No arranca hasta que la API responde en /health (no solo hasta que "existe").
+    depends_on:
+      api:
+        condition: service_healthy
 
   db:
     # Postgres 18 con la extensión pgvector ya compilada (imagen del autor de pgvector).

@@ -1,0 +1,7 @@
+# Dependencias de la imagen de la interfaz (Fase 4): solo Streamlit y httpx.
+# "-c" (constraints) obliga a usar las MISMAS versiones que requirements.lock:
+# la interfaz y el backend nunca divergen. Se compila con:
+#   pip-compile --strip-extras --output-file=requirements-ui.lock requirements-ui.in
+-c requirements.lock
+streamlit
+httpx

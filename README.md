@@ -10,7 +10,7 @@ The current corpus is the **RITE** (Regulation on Thermal Installations in Build
 
 🎬 **Video walkthrough** (in Spanish; summaries generated with NotebookLM from the project documentation): [1 · Anatomía de un RAG](https://youtu.be/34I0Dvcxy8s) · [2 · Auditar un RAG paso a paso](https://youtu.be/9KM8fFUDQXw)
 
-> **Status (December 2026):** Phases 0, 1 and 2 are finished: a minimal RAG in plain Python works end to end and has a measured baseline. Phase 2B (porting it to LangChain) is finished: same answers within noise, no gain in code size, 15 more packages. Phase 3 (Docker) is finished: `docker compose up` starts the whole system (Streamlit UI + Postgres with pgvector), with the same evaluation results and a metric that no longer changes from one day to the next. Detailed task list: [`docs/plan.md`](docs/plan.md) · Decision log: [`docs/decisions.md`](docs/decisions.md).
+> **Status (December 2026):** Phases 0, 1 and 2 are finished: a minimal RAG in plain Python works end to end and has a measured baseline. Phase 2B (porting it to LangChain) is finished: same answers within noise, no gain in code size, 15 more packages. Phase 3 (Docker) is finished: `docker compose up` starts the whole system (Streamlit UI + Postgres with pgvector), with the same evaluation results and a metric that no longer changes from one day to the next. Phase 4 (API) is finished: the RAG is served by FastAPI with Pydantic schemas and automatic documentation, and the Streamlit interface is now a client of that API. Detailed task list: [`docs/plan.md`](docs/plan.md) · Decision log: [`docs/decisions.md`](docs/decisions.md).
 
 ```
 > python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"
@@ -95,23 +95,25 @@ flowchart LR
 
 Every pipeline sits behind the same interface, `answer(question) -> Answer` (text, citations, retrieved ids), so the evaluation script can compare the plain-Python and LangChain versions without knowing what is behind them.
 
-**Containers (Phase 3).** Everything except the LLM runs in Docker. Ollama stays on the host to use the GPU; the containers reach it at `host.docker.internal`.
+**Containers (Phases 3-4).** Everything except the LLM runs in Docker. Ollama stays on the host to use the GPU; the containers reach it at `host.docker.internal`. The interface only talks to the API, over HTTP.
 
 ```mermaid
 flowchart LR
     subgraph Host["Host (Windows)"]
         O[Ollama + GPU<br/>qwen3:4b-instruct]
         subgraph Compose["docker compose"]
-            UI[ui · Streamlit<br/>localhost:8501]
+            UI[ui · Streamlit<br/>localhost:8501<br/>light image]
+            API[api · FastAPI + RAG<br/>localhost:8000/docs]
             APP[app · CLI, ingestion,<br/>evaluation]
             DB[(db · Postgres 18 + pgvector<br/>named volume pgdata)]
             PGA[pgadmin · optional<br/>localhost:5050]
         end
     end
-    UI --> DB
+    UI -->|HTTP + JSON| API
+    API --> DB
     APP --> DB
     PGA --> DB
-    UI -->|host.docker.internal| O
+    API -->|host.docker.internal| O
     APP -->|host.docker.internal| O
 ```
 
@@ -132,8 +134,8 @@ The project started from a written briefing with one goal: **understand every pi
 | 1 | Minimal RAG in plain Python | 14 h | ✅ |
 | 2 | **Evaluation** and baseline v0 | 8 h | ✅ |
 | 2B | Port to LangChain, same interface and evaluation | 6 h | ✅ |
-| 3 | Docker: app container + Postgres/pgvector | 12 h | ⬜ |
-| 4 | FastAPI + Pydantic + Streamlit | 8 h | ⬜ |
+| 3 | Docker: app container + Postgres/pgvector | 12 h | ✅ |
+| 4 | FastAPI + Pydantic + Streamlit | 8 h | ✅ |
 | 5 | Hybrid search and re-ranking | 10 h | ⬜ |
 | 6 | Knowledge graph and Graph-RAG (Neo4j) | 20 h | ⬜ |
 | 7 | Function calling by hand, then agents (LangGraph) | 12 h | ⬜ |
@@ -241,6 +243,27 @@ In short: the same answers within noise, about 100 fewer lines of my own code, a
 
 **Decision (ADR-010):** Postgres + pgvector with exact search; Chroma stays as an alternative (`VECTOR_STORE=chroma`) and as the reference for `pgstore check`. With 417 chunks no vector database is *needed*; Postgres is there for SQL filters, full-text search (Phase 5) and a server shared by the app, the UI and the API (Phase 4).
 
+### Phase 4 · API and interface
+
+> **The idea.** Until now the Streamlit demo did the RAG work itself: it loaded the embedding model, opened the store and called Ollama. Now the RAG lives in one place, an HTTP API, and the interface is just one more client of it, like the automatic documentation page or a `curl`. What the user sees is exactly what the API serves and what the evaluation measures.
+
+**What was built:**
+
+- **Pydantic at the borders.** `Answer` and `Citation` became Pydantic models (they were dataclasses): they cross the network, so they are validated when created, turned into JSON and documented automatically. Internal structures (`Hit`, the chunks) stay as dataclasses. An invalid citation such as `[7]` with five fragments is not a validation error but data, kept in `invalid_labels` so the interface can flag it.
+- **A FastAPI service** (`src/rag_normainst/api.py`) with three routes: `GET /health` (vector store and LLM checked in milliseconds, without generating text), `POST /search` (retrieval only) and `POST /ask` (the answer, the fragments and the exact prompt). The RAG is loaded once, at startup. Routes are plain `def`, not `async def`: the RAG blocks (embeddings on CPU, 12-20 s waiting for Ollama), and an async route would freeze the whole server. HTTP codes say whose fault it is: 422 for a bad request (an empty question, `k` out of range, a prompt that would not fit in the model's window), 503 when Ollama or Postgres is down. Interactive documentation at `/docs`.
+- **The interface as a client.** `demo/app.py` no longer imports the RAG. `src/rag_normainst/api_client.py` (only `httpx`) talks to the API, with separate timeouts (5 s to connect, 180 s to read) and one clear message per failure. With Ollama down, the interface shows the error **and** the retrieved fragments.
+- **A third service and a light image.** One multi-stage `Dockerfile` builds two images from a common base: `ui` (Streamlit and the API client, 808 MB) and `backend` (torch, the e5 model and the RAG, 5 GB), shared by `api` and `app`. `requirements-ui.lock` is a subset of `requirements.lock` with the same versions. The interface starts only when the API passes its healthcheck.
+
+![The interface in Docker: an answer with its source and the retrieved fragments](docs/img/fase4-ui-respuesta.png)
+
+![With Ollama stopped: a yellow warning, the 503 explained in one sentence, and the fragments still visible](docs/img/fase4-ui-sin-ollama.png)
+
+**What I learned:**
+
+- **A healthcheck finds problems you were not looking for.** `/health` reported the LLM as down while the browser said Ollama was running. Measuring each address showed why: on Windows `localhost` tries IPv6 `::1` first, Ollama listens only on IPv4, and Windows takes 2 s to refuse. That is 2.1 s per new connection against 0.05 s with `127.0.0.1`, hidden since Phase 1 inside 12-20 s answers. The default URL is now `127.0.0.1`. Raising the timeout would have hidden it again.
+- **`async` is not "faster".** It only helps when the code awaits; with blocking code it stalls every other request, `/health` included.
+- **Separating the interface adds a network hop, and networks fail.** The interface needs a plan for "API down", "too slow" and "error with a reason", and a test for each one. The tests use a fake RAG and a fake network (FastAPI's `TestClient`, `httpx.MockTransport`), so they need neither the model nor Ollama.
+
 ---
 
 ## Evaluation results
@@ -282,7 +305,7 @@ Each one is recorded in [`docs/decisions.md`](docs/decisions.md) ([Spanish](docs
 | 009 | Main line stays in plain Python; LangChain port kept as an optional extra | Same results within noise; every piece specific to this project (citations, lookup by id, «No consta») had to be written by hand anyway. |
 | 010 | Postgres + pgvector with exact search; Chroma as an alternative | A second real service, SQL over the metadata for Phase 5, and a deterministic search: 42/42 lists identical to the exact NumPy search. |
 
-Planned next: an API with FastAPI and Pydantic, with the UI on top of it (Phase 4), hybrid search for codes and article numbers (Phase 5), and a knowledge graph for "modifies / references" relations that vector search cannot see (Phase 6).
+Planned next: hybrid search for codes and article numbers (Phase 5), and a knowledge graph for "modifies / references" relations that vector search cannot see (Phase 6).
 
 ---
 
@@ -309,13 +332,14 @@ docker compose run --rm app python -m rag_normainst.pgstore migrate
 Then, every time:
 
 ```bash
-docker compose up         # Postgres + the Streamlit UI on http://localhost:8501
+docker compose up         # Postgres + API + UI: http://localhost:8501 (UI) · http://localhost:8000/docs (API)
 ```
 
 Other commands:
 
 | What | Command |
 | --- | --- |
+| API documentation (try `/health`, `/search`, `/ask`) | http://localhost:8000/docs |
 | Ask from the command line | `docker compose run --rm app python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"` |
 | Check Postgres against NumPy | `docker compose run --rm app python -m rag_normainst.pgstore check` |
 | Evaluation | `docker compose run --rm app python eval/run_eval.py --pipeline pure` |
@@ -334,24 +358,27 @@ python -m rag_normainst.ingest.extract data/raw/BOE-A-2007-15820-consolidado.pdf
 python -m rag_normainst.ingest.chunk data/interim/BOE-A-2007-15820-consolidado.lines.jsonl
 python -m rag_normainst.store data/processed/BOE-A-2007-15820-consolidado.chunks.jsonl
 python -m rag_normainst.pipeline "¿Qué temperatura operativa se exige en invierno?"
+python -m pip install -e ".[api]"
+uvicorn rag_normainst.api:app --port 8000      # the API: http://localhost:8000/docs
 ```
 
 ### Chat demo (see the RAG from the inside)
 
-A small Streamlit app (`demo/app.py`) to ask questions and watch every step: the retrieved fragments with their similarity and whether the model cited them, the exact prompt, the answer with its sources, and timings. A diagram at the top numbers the steps, and each answer is laid out with the same numbers. It flags «No consta», mixed answers (an answer that also appends «No consta»), invalid citations and answers without citations. A *retrieval only* mode runs without Ollama.
+A small Streamlit app (`demo/app.py`) to ask questions and watch every step: the retrieved fragments with their similarity and whether the model cited them, the exact prompt, the answer with its sources, and timings. A diagram at the top numbers the steps, and each answer is laid out with the same numbers. It flags «No consta», mixed answers (an answer that also appends «No consta»), invalid citations and answers without citations. A *retrieval only* mode runs without Ollama. Since Phase 4 it does not import the RAG: it calls the API (`API_URL`, by default `http://127.0.0.1:8000`), so the API has to be running.
 
 ```bash
-python -m pip install -e ".[demo]"
-streamlit run demo/app.py      # opens http://localhost:8501
+python -m pip install -e ".[api,demo]"
+uvicorn rag_normainst.api:app --port 8000      # terminal 1: the API
+streamlit run demo/app.py                       # terminal 2: opens http://localhost:8501
 ```
 
 ![Chat demo: the answer with its sources and a warning for a mixed answer](docs/img/demo-chat.png)
 
 *In this example the first paragraph is right (more than 0.28 m³/s of exhaust air, IT 1.2.4.5.2), the second one misreads the pool rule, and the model appends «No consta» at the end: the demo flags it as a mixed answer, one of the defects measured in Phase 2.*
 
-Streamlit and not Gradio because Gradio depends on `huggingface_hub` and could change the version the embedding model relies on. It is an optional extra; the API and interface proper come in Phase 4.
+Streamlit and not Gradio because Gradio depends on `huggingface_hub` and could change the version the embedding model relies on. It is an optional extra.
 
-Tests: `python -m pytest` (79 tests: extraction, chunking, store, retrieval, generation with a fake LLM, metrics, judge, the LangChain port and the pgvector store).
+Tests: `python -m pytest` (106 tests: extraction, chunking, store, retrieval, generation with a fake LLM, metrics, judge, the LangChain port, the pgvector store, the API and its client).
 
 ---
 
@@ -367,6 +394,8 @@ src/rag_normainst/
   retrieve.py            lookup by id + top-k similarity; VECTOR_STORE picks the store
   generate.py            prompt, labels -> citations, «No consta»
   pipeline.py            RAG.answer(question)
+  api.py                 FastAPI: /health, /search, /ask
+  api_client.py          HTTP client used by the interface (httpx only)
   metrics.py             hit@k, recall@k, MRR, grading by code
   judge.py               LLM judge for faithfulness
   langchain_port/        Phase 2B
@@ -376,15 +405,16 @@ eval/
   calibrate.py           judge calibration
   results/               dated results
 demo/
-  app.py                 Streamlit chat demo (optional extra [demo])
+  app.py                 Streamlit chat demo, a client of the API (optional extra [demo])
 docs/
   plan.md                phases and tasks
   decisions.md           decision log (ADR-001…010)
   dashboard/index.html   progress dashboard
 tests/
-Dockerfile               the application image
-docker-compose.yml       services: app, ui, db (+ optional pgadmin)
-requirements.lock        exact versions for the image (pip-compile)
+Dockerfile               two images from one file: ui (light) and backend (multi-stage)
+docker-compose.yml       services: ui, api, app, db (+ optional pgadmin)
+requirements.lock        exact versions for the backend image (pip-compile)
+requirements-ui.lock     the interface image: same versions, 36 packages
 .env.example             settings and secrets template (.env is never committed)
 ```
 
